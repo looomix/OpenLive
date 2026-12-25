@@ -61,6 +61,26 @@ class XmltvParserTest {
     }
 
     @Test
+    fun parsesXmltvWithStandardDoctypeAndIgnoresExternalDtd() {
+        val withDoctype = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE tv SYSTEM "xmltv.dtd">
+            <tv>
+              <channel id="1"><display-name>CCTV1</display-name></channel>
+              <programme start="20261224120000 +0800" stop="20261224130000 +0800" channel="1">
+                <title>新闻</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        val doc = XmltvParser.parseDocument(withDoctype)
+
+        assertEquals(1, doc.channels.size)
+        assertEquals("CCTV1", doc.channels.single().names.single())
+        assertEquals("新闻", doc.programs.single().title)
+    }
+
+    @Test
     fun parsesChannelsWithDisplayNamesForNameMatching() {
         val doc = XmltvParser.parseDocument(xml)
 

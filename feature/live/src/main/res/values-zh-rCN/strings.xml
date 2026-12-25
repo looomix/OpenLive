@@ -137,6 +137,7 @@
     <string name="about_open_failed">未找到可打开该链接的应用</string>
     <string name="sources_stats_summary">频道 %1$d · 线路 %2$d</string>
     <string name="sources_stats_epg">节目单源</string>
+    <string name="sources_stats_epg_updated">节目单源 · 已更新 %1$d 条节目</string>
     <string name="sources_stats_failed">上次刷新失败</string>
     <string name="sources_delete_failed">删除失败，请重试</string>
     <string name="source_url_label_epg">节目单 URL 或本地文件</string>

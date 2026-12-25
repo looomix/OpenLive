@@ -215,8 +215,9 @@ class LiveViewModel(
         val channel = channels.value.firstOrNull { it.id == channelId } ?: return
         markStarted()
         if (channel.id == _selectedChannelId.value) {
-            // 再次点击当前频道：播放失败时重试；尚未播放时直接起播
-            if (playback.value.status is PlaybackStatus.Failed || playback.value.status is PlaybackStatus.Idle) {
+            // 再次点击当前频道：失败/流结束/尚未播放时直接重试起播；播放中保持现状
+            val status = playback.value.status
+            if (status is PlaybackStatus.Failed || status is PlaybackStatus.Ended || status is PlaybackStatus.Idle) {
                 startChannel(channel, preferredStreamId = controller.currentStream.value?.id ?: playbackMemory.lastStreamId)
             }
             return

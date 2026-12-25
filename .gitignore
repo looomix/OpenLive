@@ -11,3 +11,8 @@ captures/
 *.aab
 *.keystore
 *.jks
+# 正式签名材料绝不入库（密钥库只保存在 GitHub Actions Secrets / 本机安全目录）
+*.p12
+*.pem
+signing/
+.env

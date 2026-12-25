@@ -40,13 +40,29 @@ object TxtPlaylistParser {
             }
 
             val name = line.substring(0, comma).trim()
-            val url = line.substring(comma + 1).trim()
-            if (name.isEmpty() || validSchemes.none { url.startsWith(it, ignoreCase = true) }) {
+            val urlField = line.substring(comma + 1).trim()
+            if (name.isEmpty()) {
                 warnings += "无效地址已忽略：$line"
                 continue
             }
+            // 国内 TXT 源常用 `url1#url2#url3` 表示同一频道的多条备用线路；
+            // 若 `#` 后不是新的合法地址（例如普通 URL 片段），则整段按单条地址处理。
+            val parts = urlField.split('#')
+            val multiLine = parts.size > 1 && parts.drop(1).any { part ->
+                val trimmed = part.trim()
+                validSchemes.any { trimmed.startsWith(it, ignoreCase = true) }
+            }
+            val candidates = if (multiLine) parts.map { it.trim() } else listOf(urlField)
+            val validUrls = candidates.filter { url -> validSchemes.any { url.startsWith(it, ignoreCase = true) } }
+            if (validUrls.isEmpty()) {
+                warnings += "无效地址已忽略：$line"
+                continue
+            }
+            if (validUrls.size < candidates.size) {
+                warnings += "已忽略无效备用地址：$name"
+            }
 
-            drafts += Draft(name = name, url = url, group = currentGroup)
+            validUrls.forEach { url -> drafts += Draft(name = name, url = url, group = currentGroup) }
         }
 
         return ParseResult(ChannelMerger.merge(drafts, warnings), warnings)

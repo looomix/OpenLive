@@ -15,7 +15,8 @@ import io.github.looomix.openlive.core.model.Channel
  */
 object M3uParser {
 
-    private val attrRegex = Regex("([A-Za-z0-9_-]+)=\"([^\"]*)\"")
+    /** 同时兼容双引号与单引号属性（部分公开列表混用不同写法）。 */
+    private val attrRegex = Regex("([A-Za-z0-9_-]+)=(?:\"([^\"]*)\"|'([^']*)')")
     private val uaRegex = Regex("^#EXTVLCOPT:http-user-agent=(.+)$", RegexOption.IGNORE_CASE)
     private val validSchemes = listOf("http://", "https://", "rtsp://", "rtp://", "udp://")
 
@@ -49,7 +50,10 @@ object M3uParser {
                     }
                     pendingName = split.second.ifEmpty { null }
                     pendingAttrs = attrRegex.findAll(split.first)
-                        .associate { it.groupValues[1].lowercase() to it.groupValues[2].trim() }
+                        .associate { match ->
+                            val value = match.groups[2]?.value ?: match.groups[3]?.value ?: ""
+                            match.groupValues[1].lowercase() to value.trim()
+                        }
                     pendingGroup = pendingAttrs["group-title"]?.takeIf { it.isNotBlank() }
                     pendingUa = null
                 }

@@ -132,12 +132,12 @@ fun LiveScreen(
     val nowNext by viewModel.nowNext.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
 
-    // 进入直播页恢复上次频道；页面销毁（去源管理页）时停止播放
+    // 进入直播页恢复上次频道；页面销毁（去源管理页）时暂停播放并保留缓冲
     LaunchedEffect(Unit) { viewModel.onLiveVisible() }
     DisposableEffect(Unit) {
         onDispose { viewModel.onLiveHidden() }
     }
-    // 应用退到后台（按 Home / 切到其它 App）时停止播放，回到前台再续播，避免无通知栏的后台出声
+    // 应用退到后台（按 Home / 切到其它 App）时暂停播放，回到前台再续播，避免无通知栏的后台出声
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->

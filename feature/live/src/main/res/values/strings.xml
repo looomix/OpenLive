@@ -137,6 +137,7 @@
     <string name="about_open_failed">No app available to open this link</string>
     <string name="sources_stats_summary">Channels %1$d · Lines %2$d</string>
     <string name="sources_stats_epg">Program guide source</string>
+    <string name="sources_stats_epg_updated">Program guide · %1$d programs updated</string>
     <string name="sources_stats_failed">Last refresh failed</string>
     <string name="sources_delete_failed">Delete failed, please try again</string>
     <string name="source_url_label_epg">EPG URL or local file</string>

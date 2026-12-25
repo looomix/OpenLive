@@ -48,7 +48,7 @@ class SourceImporterTest {
         outcome as ImportOutcome.Success
         assertEquals(2, outcome.channelCount)
         assertEquals(3, outcome.streamCount)
-        assertTrue(outcome.epgUpdated)
+        assertTrue(outcome.epg is EpgUpdate.Updated)
         assertEquals(2, channels.imported.getValue("src-1").size)
 
         val saved = subscriptions.saved.getValue("src-1")
@@ -122,13 +122,32 @@ class SourceImporterTest {
         assertTrue(outcome is ImportOutcome.Success)
         outcome as ImportOutcome.Success
         assertEquals(0, outcome.channelCount)
-        assertTrue(outcome.epgUpdated)
+        assertTrue(outcome.epg is EpgUpdate.Updated)
         assertNotNull(epg.windows["c1"])
         assertEquals(listOf("News"), epg.windows.getValue("c1").map { it.title })
         assertEquals(1, epg.channels.size)
         assertEquals("c1", epg.channels[0].id)
         assertEquals(listOf("湖南卫视"), epg.channels[0].names)
         assertTrue(subscriptions.saved.containsKey("epg"))
+    }
+
+    @Test
+    fun xmltvWithNoProgramsInWindowFailsWithoutReplacingExistingChannelIndex() = runTest {
+        epg.replaceChannels(
+            listOf(io.github.looomix.openlive.core.model.EpgChannel(id = "old", names = listOf("CCTV1"))),
+        )
+        // 只有一个远超窗口的节目：解析成功但窗口内 0 条，应返回 EmptyEpg，且不动已有别名索引
+        val farXml = "<tv><channel id=\"new\"><display-name>CCTV1</display-name></channel>" +
+            "<programme start=\"${format(now + 100 * 3_600_000L)}\" stop=\"${format(now + 101 * 3_600_000L)}\" channel=\"new\"><title>Far</title></programme></tv>"
+        fetcher.responses["http://example.com/far.xml"] = FetchResult.Success(farXml, etag = null, lastModified = null)
+
+        val outcome = importer.importNew(
+            subscription(id = "far", url = "http://example.com/far.xml", kind = SourceKind.XMLTV_EPG),
+        )
+
+        assertEquals(ImportOutcome.Failed(ImportFailure.EmptyEpg), outcome)
+        assertEquals(listOf("old"), epg.channels.map { it.id })
+        assertTrue(epg.windows.isEmpty())
     }
 
     @Test

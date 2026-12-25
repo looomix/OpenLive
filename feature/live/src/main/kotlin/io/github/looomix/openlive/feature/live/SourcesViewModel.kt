@@ -95,9 +95,11 @@ object SourceInput {
         val lower = value.lowercase(Locale.ROOT)
         return when {
             lower.startsWith("http://") || lower.startsWith("https://") -> {
+                // http(s) 地址中不允许出现空白字符；本地路径允许包含空格
+                if (value.any { it.isWhitespace() }) return false
                 val rest = value.substringAfter("://")
                 val host = rest.substringBefore('/').substringBefore('?')
-                host.isNotBlank() && !host.contains(' ')
+                host.isNotBlank()
             }
 
             lower.startsWith("content://") -> value.length > "content://".length
@@ -222,6 +224,8 @@ class SourcesViewModel(
 
     fun delete(subscription: SourceSubscription) {
         if (_busy.value || activeImportId.value != null) return
+        // 立即占用 busy，封住「已点删除但协调器尚未加锁」的窗口，避免与同时触发的刷新/新增互相穿插
+        _busy.value = true
         viewModelScope.launch {
             try {
                 importer.runExclusive("delete:${subscription.id}") {
@@ -238,6 +242,8 @@ class SourcesViewModel(
             } catch (_: Exception) {
                 // 删除失败时保留现状，并用轻提示告知用户，避免静默无反馈
                 _notice.value = SourceNotice.DeleteFailed
+            } finally {
+                _busy.value = false
             }
         }
     }
@@ -300,6 +306,8 @@ class SourcesViewModel(
                     }
 
                     is ImportOutcome.Success -> {
+                        // 内置源首次导入失败后，如果用户手动刷新成功，也视为已处理：下次冷启动不再重复自动导入
+                        if (PresetSources.isPreset(sourceId)) presetFlag.markSeeded(sourceId)
                         _lastOutcome.value = NamedImportOutcome(name, outcome, isNewImport)
                     }
                 }

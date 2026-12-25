@@ -51,9 +51,11 @@ object XmltvParser {
         val factory = SAXParserFactory.newInstance().apply {
             isNamespaceAware = false
             isValidating = false
-            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            // 标准 XMLTV 文件头部通常带 `<!DOCTYPE tv SYSTEM "xmltv.dtd">`：
+            // 不能启用 disallow-doctype-decl（否则会直接拒绝合法节目单），改为禁用外部实体 + 拦截 DTD 解析来防 XXE。
             runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
             runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         }
         val parser = factory.newSAXParser()
         runCatching {

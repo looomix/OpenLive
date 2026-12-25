@@ -704,45 +704,45 @@ private fun SubscriptionCard(
             }
 
             stats?.let { item ->
-                if (subscription.kind == SourceKind.XMLTV_EPG) {
-                    Text(
-                        text = stringResource(R.string.sources_stats_epg),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OpenLiveColors.accent,
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (item.success) Icons.Default.Check else Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = if (item.success) OpenLiveColors.accent else OpenLiveColors.danger,
-                                modifier = Modifier.size(13.dp),
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.sources_stats_summary,
-                                    item.channelCount,
-                                    item.streamCount,
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OpenLiveColors.textSecondary,
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (item.success) Icons.Default.Check else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (item.success) OpenLiveColors.accent else OpenLiveColors.danger,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        val summary = if (subscription.kind == SourceKind.XMLTV_EPG) {
+                            // 节目单源导入成功时展示实际写入的节目条数；旧版记录没有条数时退回通用标签
+                            if (item.success && item.programCount > 0) {
+                                stringResource(R.string.sources_stats_epg_updated, item.programCount)
+                            } else {
+                                stringResource(R.string.sources_stats_epg)
+                            }
+                        } else {
+                            stringResource(R.string.sources_stats_summary, item.channelCount, item.streamCount)
                         }
-                        if (!item.success) {
-                            Text(
-                                text = stringResource(R.string.sources_stats_failed) +
-                                    " · " + sourceFailureShortText(item.failureCode),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OpenLiveColors.danger,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.success) OpenLiveColors.textSecondary else OpenLiveColors.danger,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!item.success) {
+                        Text(
+                            text = stringResource(R.string.sources_stats_failed) +
+                                " · " + sourceFailureShortText(item.failureCode),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OpenLiveColors.danger,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -1287,8 +1287,13 @@ private fun ImportResultDialog(
     when (outcome) {
         is ImportOutcome.Success -> {
             title = stringResource(R.string.source_result_title)
-            val summary = stringResource(R.string.source_result_summary, outcome.channelCount, outcome.streamCount)
             val epgLine = outcome.epg?.let { epgUpdateText(it) }
+            // 纯节目单源没有频道/线路，成功时只展示节目单更新结果，避免出现「0 个频道 · 0 条线路」的误导摘要
+            val summary = if (outcome.channelCount == 0 && outcome.streamCount == 0 && outcome.epg is EpgUpdate.Updated) {
+                null
+            } else {
+                stringResource(R.string.source_result_summary, outcome.channelCount, outcome.streamCount)
+            }
             val warningsLine = if (outcome.warnings.isNotEmpty()) {
                 stringResource(R.string.source_result_warnings, outcome.warnings.size)
             } else {

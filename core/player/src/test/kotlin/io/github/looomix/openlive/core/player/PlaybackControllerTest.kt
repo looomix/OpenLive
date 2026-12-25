@@ -187,6 +187,31 @@ class PlaybackControllerTest {
     }
 
     @Test
+    fun pauseFreezesFirstFrameTimeoutAndResumesAfterBackToForeground() = runTest {
+        val player = FakeLivePlayer()
+        player.behavior = { stream ->
+            if (stream.id == "s1") PlaybackStatus.Buffering else PlaybackStatus.Playing
+        }
+        val controller = PlaybackController(player, backgroundScope, firstFrameTimeoutMs = 1_000)
+
+        controller.playChannel(channel("s1", "s2"))
+        runCurrent()
+        controller.pause()
+
+        // 暂停期间即使远超首帧超时，也不应判超时或切到 s2
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(listOf("s1"), player.played)
+        assertEquals(PlaybackStatus.Buffering, controller.status.value)
+
+        controller.resume()
+        advanceTimeBy(1_500)
+        runCurrent()
+        assertEquals(listOf("s1", "s2"), player.played)
+        assertEquals(PlaybackStatus.Playing, controller.status.value)
+    }
+
+    @Test
     fun stopCancelsRunningAttemptAndResetsState() = runTest {
         val player = FakeLivePlayer()
         player.behavior = { PlaybackStatus.Buffering }

@@ -22,9 +22,8 @@ sealed interface ImportOutcome {
         val channelCount: Int,
         val streamCount: Int,
         val warnings: List<String>,
-        /** EPG 刷新结果，未配置 EPG 时为 null。 */
+        /** EPG 刷新结果，未配置 EPG 时为 null；`epg is EpgUpdate.Updated` 表示本次确实写入了节目。 */
         val epg: EpgUpdate? = null,
-        val epgUpdated: Boolean = false,
     ) : ImportOutcome
 
     data object NotModified : ImportOutcome

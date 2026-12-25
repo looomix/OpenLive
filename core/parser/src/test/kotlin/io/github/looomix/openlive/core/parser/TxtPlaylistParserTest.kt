@@ -33,6 +33,24 @@ class TxtPlaylistParserTest {
     }
 
     @Test
+    fun splitsHashSeparatedBackupLinesWhilePreservingUrlFragments() {
+        val txt = """
+            CCTV-1 综合,http://example.com/1.m3u8#http://example.com/2.m3u8
+            湖南卫视,http://example.com/hunan.m3u8#token
+        """.trimIndent()
+
+        val result = TxtPlaylistParser.parse(txt)
+
+        val cctv1 = result.channels.first { it.id == "cctv-1" }
+        assertEquals(
+            listOf("http://example.com/1.m3u8", "http://example.com/2.m3u8"),
+            cctv1.streams.map { it.url },
+        )
+        val hunan = result.channels.first { it.id == "湖南卫视" }
+        assertEquals(listOf("http://example.com/hunan.m3u8#token"), hunan.streams.map { it.url })
+    }
+
+    @Test
     fun treatsLinesWithoutGenreAsDefaultGroup() {
         val txt = """
             CCTV-5+ 体育赛事,http://example.com/cctv5plus.m3u8

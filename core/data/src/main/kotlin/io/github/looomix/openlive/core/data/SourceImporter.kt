@@ -72,7 +72,6 @@ class SourceImporter(
                 streamCount = 0,
                 warnings = emptyList(),
                 epg = EpgUpdate.Updated(saved),
-                epgUpdated = true,
             )
         }
 
@@ -83,18 +82,11 @@ class SourceImporter(
         }
         channelRepository.importFromSource(source.id, result.channels)
 
-        var epg: EpgUpdate? = null
-        var epgUpdated = false
-        source.epgUrl?.takeIf { it.isNotBlank() }?.let { epgUrl ->
-            epg = when (val epgFetch = fetcher.fetch(FetchRequest(url = epgUrl, userAgent = source.userAgent))) {
+        val epg: EpgUpdate? = source.epgUrl?.takeIf { it.isNotBlank() }?.let { epgUrl ->
+            when (val epgFetch = fetcher.fetch(FetchRequest(url = epgUrl, userAgent = source.userAgent))) {
                 is FetchResult.Success -> {
                     val saved = importEpg(epgFetch.body, now)
-                    if (saved > 0) {
-                        epgUpdated = true
-                        EpgUpdate.Updated(saved)
-                    } else {
-                        EpgUpdate.Empty
-                    }
+                    if (saved > 0) EpgUpdate.Updated(saved) else EpgUpdate.Empty
                 }
 
                 is FetchResult.Failed -> EpgUpdate.Failed(epgFetch.failure)
@@ -108,7 +100,6 @@ class SourceImporter(
             streamCount = result.channels.sumOf { it.streams.size },
             warnings = result.warnings.take(MAX_WARNINGS),
             epg = epg,
-            epgUpdated = epgUpdated,
         )
     }
 
@@ -134,8 +125,13 @@ class SourceImporter(
         } catch (e: Exception) {
             return 0
         }
-        if (document.channels.isNotEmpty()) epgRepository.replaceChannels(document.channels)
-        return storeEpg(document.programs, now)
+        val stored = storeEpg(document.programs, now)
+        // 只有确实写入了节目才更新「频道名 → EPG id」索引：
+        // 空节目单（或窗口内没有任何节目）不应覆盖已有的可用别名索引，避免原本能匹配的节目单突然失效。
+        if (stored > 0 && document.channels.isNotEmpty()) {
+            epgRepository.replaceChannels(document.channels)
+        }
+        return stored
     }
 
     /**

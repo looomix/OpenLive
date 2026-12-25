@@ -42,6 +42,22 @@ class M3uParserTest {
     }
 
     @Test
+    fun parsesSingleQuotedAttributes() {
+        val m3u = """
+            #EXTM3U
+            #EXTINF:-1 tvg-id='cctv13' group-title='央视', CCTV13
+            http://example.com/13.m3u8
+        """.trimIndent()
+
+        val result = M3uParser.parse(m3u)
+
+        assertTrue(result.warnings.isEmpty())
+        val channel = result.channels.single()
+        assertEquals("cctv13", channel.epgId)
+        assertEquals("央视", channel.group)
+    }
+
+    @Test
     fun supportsExtgrpAndSkipsUrlWithoutExtinf() {
         val m3u = """
             #EXTINF:-1,央视新闻

@@ -70,11 +70,15 @@ class Media3LivePlayer(context: Context) : LivePlayer {
             runCatching { player.setWakeMode(C.WAKE_MODE_NETWORK) }
             player.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(state: Int) {
-                    _status.value = when (state) {
-                        Player.STATE_BUFFERING -> PlaybackStatus.Buffering
-                        Player.STATE_READY -> PlaybackStatus.Playing
-                        Player.STATE_ENDED -> PlaybackStatus.Ended
-                        else -> PlaybackStatus.Idle
+                    when (state) {
+                        Player.STATE_BUFFERING -> _status.value = PlaybackStatus.Buffering
+                        Player.STATE_READY -> _status.value = PlaybackStatus.Playing
+                        Player.STATE_ENDED -> _status.value = PlaybackStatus.Ended
+                        // 出错后 ExoPlayer 还会回调 STATE_IDLE：不能用 Idle 覆盖 Failed，
+                        // 否则 PlaybackController 可能错过错误状态、白等首帧超时或切换线路。
+                        else -> if (_status.value !is PlaybackStatus.Failed) {
+                            _status.value = PlaybackStatus.Idle
+                        }
                     }
                 }
 
