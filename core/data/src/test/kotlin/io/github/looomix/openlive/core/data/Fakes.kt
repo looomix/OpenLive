@@ -45,6 +45,11 @@ internal class FakeChannels : ChannelRepository {
     }
 
     override suspend fun setFavorite(channelId: String, favorite: Boolean) = Unit
+
+    override suspend fun sourceCounts(sourceId: String): Pair<Int, Int> {
+        val list = imported[sourceId].orEmpty()
+        return list.size to list.sumOf { it.streams.size }
+    }
 }
 
 internal class FakeEpg : EpgRepository {

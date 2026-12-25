@@ -17,7 +17,7 @@
     <string name="live_failure_decoder">Decoder failed, codec may be unsupported</string>
     <string name="live_failure_player">Player error</string>
     <string name="live_failure_unknown">Unknown error</string>
-    <string name="live_failure_all">All lines unavailable (%1$s)</string>
+    <string name="live_failure_all">All lines unavailable: %1$s</string>
     <string name="live_empty_title">No live sources yet</string>
     <string name="live_empty_body">Built-in sources load automatically on first launch; you can also add your own lawful M3U / TXT subscription or local file.</string>
     <string name="live_empty_loading_title">Loading built-in live sources</string>
@@ -29,7 +29,7 @@
     <string name="live_legal_short">OpenLive is a player only. Built-in sources are third-party URLs you may remove; you are responsible for the legality of any source you use.</string>
     <string name="live_sources_button">Sources</string>
     <string name="live_sources_short">Sources</string>
-    <string name="live_search_hint">Search channel name or ID</string>
+    <string name="live_search_hint">Search channel name</string>
     <string name="live_search_clear">Clear search</string>
     <string name="live_filter_all">All</string>
     <string name="live_filter_favorites">Favorites</string>
@@ -52,6 +52,14 @@
     <string name="live_epg_next">Next %1$s %2$s</string>
     <string name="live_epg_progress_desc">Current program progress</string>
     <string name="live_tv_remote_hint">D-pad to pick · OK to play</string>
+    <string name="live_status_failed">Playback failed</string>
+    <string name="live_fullscreen_enter">Watch fullscreen</string>
+    <string name="live_fullscreen_exit">Exit fullscreen</string>
+    <string name="live_tap_to_play">Tap to play</string>
+    <string name="live_tap_to_play_hint">Does not auto-play on first launch or mobile data. Tap to start.</string>
+    <string name="live_switch_line">Switch line</string>
+    <string name="live_empty_view_sources">View live sources</string>
+    <string name="live_fullscreen_loading">Loading…</string>
 
     <string name="sources_title">Sources</string>
     <string name="sources_count">%1$d source(s)</string>
@@ -126,4 +134,14 @@
     <string name="about_tagline">Pure open-source live TV player · Android phone &amp; TV</string>
     <string name="about_github_label">GitHub project</string>
     <string name="about_email_label">Contact</string>
+    <string name="about_open_failed">No app available to open this link</string>
+    <string name="sources_stats_summary">Channels %1$d · Lines %2$d</string>
+    <string name="sources_stats_epg">Program guide source</string>
+    <string name="sources_stats_failed">Last refresh failed</string>
+    <string name="sources_delete_failed">Delete failed, please try again</string>
+    <string name="source_url_label_epg">EPG URL or local file</string>
+    <string name="source_url_hint_epg">https://example.com/epg.xml.gz</string>
+    <string name="source_block_hint_url">Enter a URL or pick a local file first</string>
+    <string name="source_block_hint_legal">Please confirm the source is lawful first</string>
+    <string name="source_importing_short">Refreshing…</string>
 </resources>

@@ -25,6 +25,9 @@ interface ChannelRepository {
     suspend fun removeSource(sourceId: String)
 
     suspend fun setFavorite(channelId: String, favorite: Boolean)
+
+    /** 统计某个订阅源当前贡献的（频道数, 线路数），用于源卡片展示。 */
+    suspend fun sourceCounts(sourceId: String): Pair<Int, Int>
 }
 
 class RoomChannelRepository(private val database: OpenLiveDatabase) : ChannelRepository {
@@ -66,6 +69,9 @@ class RoomChannelRepository(private val database: OpenLiveDatabase) : ChannelRep
 
     override suspend fun setFavorite(channelId: String, favorite: Boolean) =
         dao.setFavorite(channelId, favorite)
+
+    override suspend fun sourceCounts(sourceId: String): Pair<Int, Int> =
+        dao.countChannelsBySource(sourceId) to dao.countStreamsBySource(sourceId)
 }
 
 /** 订阅源仓库。 */

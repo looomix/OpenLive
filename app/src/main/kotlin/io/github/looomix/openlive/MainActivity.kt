@@ -5,10 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -50,6 +47,7 @@ class MainActivity : ComponentActivity() {
                         channelRepository = container.channelRepository,
                         importer = container.sourceImporter,
                         presetFlag = container.presetFlag,
+                        statsStore = container.sourceStatsStore,
                     ),
                 )
 
@@ -60,12 +58,8 @@ class MainActivity : ComponentActivity() {
                     route = ROUTE_LIVE
                 }
 
-                // targetSdk 35 强制 edge-to-edge：内容避开状态栏 / 刘海 / 导航栏（背景仍延伸到系统栏下方）
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(WindowInsets.safeDrawing),
-                ) {
+                // 页面各自处理状态栏 / 刘海 / 导航栏 Insets：全屏播放可铺满整个屏幕，控件再避开安全区
+                Box(modifier = Modifier.fillMaxSize()) {
                     when (route) {
                         ROUTE_SOURCES -> SourcesScreen(
                             viewModel = sourcesViewModel,

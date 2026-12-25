@@ -1,6 +1,9 @@
 package io.github.looomix.openlive.feature.live
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -48,7 +51,8 @@ data class NowNext(
  * 直播页 ViewModel：
  * - 持有 [Media3LivePlayer] 与 [PlaybackController]（换台、线路切换、自动换线、首帧超时）；
  * - 频道列表 / 筛选 / 选中频道 / 播放状态 / EPG Now-Next 全部以 StateFlow 暴露给 UI；
- * - 由 UI 通过 [onLiveVisible] / [onLiveHidden] 通知页面可见性：进入直播页时恢复上次频道并续播上次成功线路，离开或退后台时停止播放；
+ * - 首次启动或移动网络下不自动起播，等待用户点击播放；Wi-Fi 且已开始过一次则自动续播；
+ * - 短暂切到源管理页或退后台时暂停保留缓冲，返回后快速续播；离开时保留当前选中的频道；
  * - 仅在真正进入 Playing 后才写入「上次频道 / 上次线路」，避免失败频道覆盖上次可播的频道。
  */
 class LiveViewModel(
@@ -73,6 +77,9 @@ class LiveViewModel(
     private val _nowNext = MutableStateFlow(NowNext())
     val nowNext: StateFlow<NowNext> = _nowNext.asStateFlow()
 
+    /** 用户是否已经主动开始过一次播放（首次启动显示「点击播放」）。 */
+    private val _startedOnce = MutableStateFlow(playbackMemory.hasStartedOnce)
+
     val channels: StateFlow<List<Channel>> = channelRepository.channels
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
@@ -85,6 +92,7 @@ class LiveViewModel(
 
     private var epgJob: Job? = null
     private var liveVisible = false
+    private var pausedByHidden = false
 
     init {
         // 只有真正播放成功（Playing）才记录上次频道与线路，失败频道不会覆盖上次可播频道
@@ -112,7 +120,11 @@ class LiveViewModel(
                 if (liveVisible && all.isNotEmpty() && _selectedChannelId.value == null) {
                     // 直播页可见且没有选中频道（首次导入 / 上次频道被清理）：恢复到上次频道或第一个频道
                     val target = all.firstOrNull { it.id == playbackMemory.lastChannelId } ?: all.first()
-                    startChannel(target, preferredStreamId = playbackMemory.lastStreamId)
+                    if (canAutoStart()) {
+                        startChannel(target, preferredStreamId = playbackMemory.lastStreamId)
+                    } else {
+                        prepareSelected(target)
+                    }
                 }
             }
         }
@@ -122,34 +134,91 @@ class LiveViewModel(
     fun onLiveVisible() {
         liveVisible = true
         val all = channels.value
-        if (all.isEmpty()) return
+        if (all.isEmpty()) {
+            pausedByHidden = false
+            return
+        }
         val selected = all.firstOrNull { it.id == _selectedChannelId.value }
-        if (selected != null) {
-            // 从源管理页返回或后台恢复：离开时已停止播放，这里续播当前频道
-            val status = playback.value.status
-            if (status is PlaybackStatus.Idle || status is PlaybackStatus.Failed) {
-                startChannel(selected, preferredStreamId = playbackMemory.lastStreamId)
-            }
-        } else {
+        if (selected == null) {
+            pausedByHidden = false
             val target = all.firstOrNull { it.id == playbackMemory.lastChannelId } ?: all.first()
-            startChannel(target, preferredStreamId = playbackMemory.lastStreamId)
+            if (canAutoStart()) {
+                startChannel(target, preferredStreamId = playbackMemory.lastStreamId)
+            } else {
+                prepareSelected(target)
+            }
+            return
+        }
+
+        val status = playback.value.status
+        if (pausedByHidden && (status is PlaybackStatus.Playing || status is PlaybackStatus.Buffering)) {
+            // 从源管理页/后台返回：继续使用保留的缓冲，立即续播
+            pausedByHidden = false
+            controller.resume()
+            startEpgTicker(selected)
+            return
+        }
+        pausedByHidden = false
+        when (status) {
+            is PlaybackStatus.Playing, is PlaybackStatus.Buffering -> {
+                // 未经过暂停（例如从后台直接恢复且播放器仍活跃）：只恢复 EPG 刷新
+                startEpgTicker(selected)
+            }
+            is PlaybackStatus.Idle -> {
+                if (canAutoStart()) {
+                    startChannel(selected, preferredStreamId = playbackMemory.lastStreamId)
+                } else {
+                    prepareSelected(selected)
+                }
+            }
+            is PlaybackStatus.Failed, is PlaybackStatus.Ended -> {
+                if (canAutoStart()) {
+                    val preferred = controller.currentStream.value?.id ?: playbackMemory.lastStreamId
+                    startChannel(selected, preferredStreamId = preferred)
+                } else {
+                    startEpgTicker(selected)
+                }
+            }
         }
     }
 
-    /** 直播页离开前台（进入源管理页 / 应用退到后台）：停止播放与 EPG 刷新，保留当前选中的频道。 */
+    /** 直播页离开前台（进入源管理页 / 应用退到后台）：暂停保留最后一帧/缓冲与 EPG 刷新，保留当前选中的频道。 */
     fun onLiveHidden() {
         liveVisible = false
         epgJob?.cancel()
         epgJob = null
-        controller.stop()
+        val status = playback.value.status
+        if (status is PlaybackStatus.Playing || status is PlaybackStatus.Buffering) {
+            pausedByHidden = true
+            controller.pause()
+        } else {
+            pausedByHidden = false
+        }
         _nowNext.value = NowNext()
+    }
+
+    /** 用户点击「点击播放」/ 失败重试入口，开始播放当前选中的频道。 */
+    fun startFirstPlay() {
+        val all = channels.value
+        if (all.isEmpty()) return
+        val target = all.firstOrNull { it.id == _selectedChannelId.value }
+            ?: all.firstOrNull { it.id == playbackMemory.lastChannelId }
+            ?: all.first()
+        markStarted()
+        val preferred = controller.currentStream.value?.id
+            ?.takeIf { id -> target.streams.any { it.id == id } }
+            ?: playbackMemory.lastStreamId
+        startChannel(target, preferredStreamId = preferred)
     }
 
     fun selectChannel(channelId: String) {
         val channel = channels.value.firstOrNull { it.id == channelId } ?: return
+        markStarted()
         if (channel.id == _selectedChannelId.value) {
-            // 再次点击当前频道：播放失败时重试
-            if (playback.value.status is PlaybackStatus.Failed) retry()
+            // 再次点击当前频道：播放失败时重试；尚未播放时直接起播
+            if (playback.value.status is PlaybackStatus.Failed || playback.value.status is PlaybackStatus.Idle) {
+                startChannel(channel, preferredStreamId = controller.currentStream.value?.id ?: playbackMemory.lastStreamId)
+            }
             return
         }
         startChannel(channel)
@@ -158,11 +227,13 @@ class LiveViewModel(
     /** 用户手动切换线路：优先尝试该线路，失败后再按顺序尝试其余线路。 */
     fun selectStream(streamId: String) {
         val channel = channels.value.firstOrNull { it.id == _selectedChannelId.value } ?: return
+        markStarted()
         controller.selectStream(channel, streamId)
     }
 
     fun retry() {
         val channel = channels.value.firstOrNull { it.id == _selectedChannelId.value } ?: return
+        markStarted()
         val preferred = controller.currentStream.value?.id ?: playbackMemory.lastStreamId
         controller.playChannel(channel, preferred)
     }
@@ -176,12 +247,14 @@ class LiveViewModel(
         _filter.value = _filter.value.copy(query = query)
     }
 
+    /** 选择分组（含「全部」）时退出收藏筛选，避免两个筛选条件同时生效造成高亮冲突。 */
     fun selectGroup(group: String?) {
-        _filter.value = _filter.value.copy(group = group)
+        _filter.value = _filter.value.copy(group = group, favoriteOnly = false)
     }
 
     fun toggleFavoriteOnly() {
-        _filter.value = _filter.value.copy(favoriteOnly = !_filter.value.favoriteOnly)
+        val next = !_filter.value.favoriteOnly
+        _filter.value = _filter.value.copy(favoriteOnly = next, group = if (next) null else _filter.value.group)
     }
 
     fun resetFilter() {
@@ -196,6 +269,28 @@ class LiveViewModel(
 
     // ---------- 内部实现 ----------
 
+    private fun markStarted() {
+        if (!_startedOnce.value) {
+            _startedOnce.value = true
+            playbackMemory.hasStartedOnce = true
+        }
+    }
+
+    private fun canAutoStart(): Boolean = _startedOnce.value && isUnmeteredNetwork()
+
+    private fun isUnmeteredNetwork(): Boolean = runCatching {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return@runCatching false
+        val capabilities = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }.getOrDefault(false)
+
+    private fun prepareSelected(channel: Channel) {
+        _selectedChannelId.value = channel.id
+        _nowNext.value = NowNext()
+        startEpgTicker(channel)
+    }
+
     private fun startChannel(channel: Channel, preferredStreamId: String? = null) {
         _selectedChannelId.value = channel.id
         // 切台瞬间清空旧频道的节目信息，避免短暂显示上一频道的 Now/Next
@@ -208,6 +303,7 @@ class LiveViewModel(
     private fun stopInternal() {
         epgJob?.cancel()
         epgJob = null
+        pausedByHidden = false
         controller.stop()
         _selectedChannelId.value = null
         _nowNext.value = NowNext()

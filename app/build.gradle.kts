@@ -13,8 +13,8 @@ android {
         // Android 5.0+：覆盖尽可能多的安卓手机；不按 ABI 拆包（应用无原生 .so，单 APK 通用）
         minSdk = 21
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.0"
     }
 
     // 一套代码，两个形态：手机端（LAUNCHER 入口）与 TV 端（LEANBACK_LAUNCHER 入口 + 横幅）

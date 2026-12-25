@@ -15,6 +15,7 @@ import io.github.looomix.openlive.core.data.RoomEpgRepository
 import io.github.looomix.openlive.core.data.RoomSubscriptionRepository
 import io.github.looomix.openlive.core.data.SharedPrefsPresetFlag
 import io.github.looomix.openlive.core.data.SourceFetcher
+import io.github.looomix.openlive.core.data.SourceStatsStore
 import io.github.looomix.openlive.core.data.SourceImporter
 import io.github.looomix.openlive.core.data.SubscriptionRepository
 import kotlinx.coroutines.CoroutineScope
@@ -59,10 +60,14 @@ class AppContainer(context: Context) {
 
     val presetFlag: PresetFlag = SharedPrefsPresetFlag(appContext)
 
+    /** 最近一次源导入的频道数/线路数/成功状态，内置源与手动刷新共用。 */
+    val sourceStatsStore: SourceStatsStore = SourceStatsStore(appContext)
+
     private val presetSeeder = PresetSeeder(
         subscriptionRepository = subscriptionRepository,
         importer = sourceImporter,
         flag = presetFlag,
+        onOutcome = { preset, outcome -> sourceStatsStore.record(preset.id, outcome) },
     )
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)

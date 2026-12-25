@@ -17,7 +17,7 @@
     <string name="live_failure_decoder">解码失败，设备可能不支持该编码</string>
     <string name="live_failure_player">播放器错误</string>
     <string name="live_failure_unknown">未知错误</string>
-    <string name="live_failure_all">所有线路均不可用（%1$s）</string>
+    <string name="live_failure_all">所有线路均不可用：%1$s</string>
     <string name="live_empty_title">还没有直播源</string>
     <string name="live_empty_body">首次启动会自动载入内置直播源；也可以自行导入 M3U / TXT 订阅或本地文件。</string>
     <string name="live_empty_loading_title">正在载入内置直播源</string>
@@ -29,7 +29,7 @@
     <string name="live_legal_short">OpenLive 仅提供播放器功能；内置源为可删除的第三方公开地址，使用来源的合法性由你自行负责。</string>
     <string name="live_sources_button">直播源</string>
     <string name="live_sources_short">源</string>
-    <string name="live_search_hint">搜索频道名或 ID</string>
+    <string name="live_search_hint">搜索频道名称</string>
     <string name="live_search_clear">清空搜索</string>
     <string name="live_filter_all">全部</string>
     <string name="live_filter_favorites">收藏</string>
@@ -52,6 +52,14 @@
     <string name="live_epg_next">接下来 %1$s %2$s</string>
     <string name="live_epg_progress_desc">当前节目进度</string>
     <string name="live_tv_remote_hint">方向键选台 · 确认键播放</string>
+    <string name="live_status_failed">播放失败</string>
+    <string name="live_fullscreen_enter">全屏观看</string>
+    <string name="live_fullscreen_exit">退出全屏</string>
+    <string name="live_tap_to_play">点击播放</string>
+    <string name="live_tap_to_play_hint">首次启动或移动网络下不会自动播放，请点击开始</string>
+    <string name="live_switch_line">换线</string>
+    <string name="live_empty_view_sources">查看直播源</string>
+    <string name="live_fullscreen_loading">加载中…</string>
 
     <string name="sources_title">直播源管理</string>
     <string name="sources_count">%1$d 个源</string>
@@ -73,7 +81,7 @@
     <string name="sources_importing">正在导入…</string>
     <string name="sources_importing_named">正在导入「%1$s」…</string>
     <string name="sources_importing_preset">正在载入内置源「%1$s」…</string>
-    <string name="sources_importing_wait">完成后会自动更新舞台，请稍候</string>
+    <string name="sources_importing_wait">完成后会自动更新列表，请稍候</string>
     <string name="sources_cancel_import">取消导入</string>
     <string name="sources_up_to_date">源没有变化，已经是最新内容</string>
     <string name="source_name_label">名称（可选）</string>
@@ -126,4 +134,14 @@
     <string name="about_tagline">纯净开源电视直播播放器 · 安卓手机与电视通用</string>
     <string name="about_github_label">GitHub 项目主页</string>
     <string name="about_email_label">联系邮箱</string>
+    <string name="about_open_failed">未找到可打开该链接的应用</string>
+    <string name="sources_stats_summary">频道 %1$d · 线路 %2$d</string>
+    <string name="sources_stats_epg">节目单源</string>
+    <string name="sources_stats_failed">上次刷新失败</string>
+    <string name="sources_delete_failed">删除失败，请重试</string>
+    <string name="source_url_label_epg">节目单 URL 或本地文件</string>
+    <string name="source_url_hint_epg">https://example.com/epg.xml.gz</string>
+    <string name="source_block_hint_url">请先填写地址或选择本地文件</string>
+    <string name="source_block_hint_legal">请先勾选来源合法确认</string>
+    <string name="source_importing_short">刷新中…</string>
 </resources>

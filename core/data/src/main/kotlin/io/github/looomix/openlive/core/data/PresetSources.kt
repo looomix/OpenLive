@@ -83,6 +83,7 @@ class PresetSeeder(
     private val importer: SourceImporter,
     private val flag: PresetFlag,
     private val presets: List<SourceSubscription> = PresetSources.all,
+    private val onOutcome: (SourceSubscription, ImportOutcome) -> Unit = { _, _ -> },
 ) {
     suspend fun seedIfNeeded(onStatus: (PresetStatus) -> Unit = {}): PresetStatus.Finished? {
         val seeded = flag.seededIds()
@@ -101,6 +102,7 @@ class PresetSeeder(
             } catch (e: Exception) {
                 ImportOutcome.Failed(ImportFailure.Unexpected(e.message))
             }
+            runCatching { onOutcome(preset, outcome) }
             if (outcome is ImportOutcome.Success) {
                 imported++
                 flag.markSeeded(preset.id)

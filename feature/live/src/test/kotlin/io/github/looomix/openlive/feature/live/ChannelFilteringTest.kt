@@ -28,8 +28,18 @@ class ChannelFilteringTest {
     }
 
     @Test
-    fun listsDistinctSortedGroups() {
-        assertEquals(listOf("卫视频道", "央视频道"), ChannelFiltering.groups(channels))
+    fun listsDistinctGroupsByPriority() {
+        assertEquals(listOf("央视频道", "卫视频道"), ChannelFiltering.groups(channels))
+        val mixed = listOf(
+            Channel(id = "a", name = "A", group = "其他频道"),
+            Channel(id = "b", name = "B", group = "地方频道"),
+            Channel(id = "c", name = "C", group = "卫视频道"),
+            Channel(id = "d", name = "D", group = "央视频道"),
+        )
+        assertEquals(
+            listOf("央视频道", "卫视频道", "地方频道", "其他频道"),
+            ChannelFiltering.groups(mixed),
+        )
     }
 
     @Test

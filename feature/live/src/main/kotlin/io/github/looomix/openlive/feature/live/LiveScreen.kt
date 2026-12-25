@@ -1,26 +1,34 @@
 package io.github.looomix.openlive.feature.live
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -67,9 +75,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -154,93 +166,150 @@ fun LiveScreen(
     val isWide = configuration.screenWidthDp >= 840
     val listState = rememberLazyListState()
     val selectedFocusRequester = remember { FocusRequester() }
+    var isFullscreen by rememberSaveable { mutableStateOf(false) }
+    var linesTarget by remember { mutableStateOf<Channel?>(null) }
+    val channelNumbers = remember(channels) {
+        channels.withIndex().associate { (index, channel) -> channel.id to (index + 1) }
+    }
 
     val onSelectChannel: (String) -> Unit = { id ->
         focusManager.clearFocus()
         viewModel.selectChannel(id)
     }
+    val onToggleFavoriteById: (String) -> Unit = { id -> viewModel.toggleFavorite(id) }
+    val onStartPlay: () -> Unit = viewModel::startFirstPlay
 
-    // 选中频道 / 筛选条件变化时把对应行滚动到可见位置（大列表恢复上次频道时尤为重要）
-    val scrollKey = Triple(selectedChannelId, filter, visibleChannels.size)
-    LaunchedEffect(scrollKey) {
-        val index = visibleChannels.indexOfFirst { it.id == selectedChannelId }
+    // 筛选条件变化时统一回到列表顶部；仅换台 / 恢复选中时才滚动到选中频道行
+    LaunchedEffect(filter.query, filter.group, filter.favoriteOnly) {
+        listState.scrollToItem(0)
+    }
+    LaunchedEffect(selectedChannelId) {
+        val id = selectedChannelId ?: return@LaunchedEffect
+        val index = visibleChannels.indexOfFirst { it.id == id }
         if (index >= 0) listState.scrollToItem((index - 1).coerceAtLeast(0))
     }
-    // TV：进入页面 / 返回直播页后把初始焦点落到当前频道行，减少遥控器按键
-    LaunchedEffect(isTv, selectedChannelId, visibleChannels.size) {
-        if (isTv && selectedChannelId != null) {
-            delay(220)
+    // TV：进入页面 / 筛选变化 / 换台后把焦点落到当前频道行；当前频道被过滤掉时落到第一行
+    LaunchedEffect(isTv, filter, selectedChannelId, visibleChannels.size) {
+        if (isTv && visibleChannels.isNotEmpty()) {
+            delay(80)
+            val selectedIndex = visibleChannels.indexOfFirst { it.id == selectedChannelId }
+            if (selectedIndex >= 0) {
+                // 保证目标行已进入 LazyColumn 组合范围，否则 focusRequester 没有附着节点
+                runCatching { listState.scrollToItem(selectedIndex.coerceAtLeast(0)) }
+            }
+            delay(160)
             runCatching { selectedFocusRequester.requestFocus() }
         }
     }
+    // 全屏时返回键先退出全屏（TV 无全屏态）
+    BackHandler(enabled = !isTv && isFullscreen) { isFullscreen = false }
+    // 离开直播页（路由切到源管理）时退出全屏状态，下次进入保持普通页面
+    DisposableEffect(Unit) {
+        onDispose { isFullscreen = false }
+    }
 
     Box(modifier = modifier.fillMaxSize().background(AppBackgroundBrush)) {
-        when {
-            isTv -> TvLiveLayout(
-                channels = visibleChannels,
-                totalChannels = channels.size,
-                groups = groups,
-                filter = filter,
-                selectedChannelId = selectedChannelId,
-                selectedChannel = selectedChannel,
+        if (!isTv && isFullscreen && selectedChannel != null) {
+            FullscreenPlayer(
+                channel = selectedChannel,
                 playback = playback,
-                nowNext = nowNext,
-                listState = listState,
-                selectedFocusRequester = selectedFocusRequester,
-                onQueryChange = viewModel::setQuery,
-                onSelectGroup = viewModel::selectGroup,
-                onToggleFavoriteOnly = viewModel::toggleFavoriteOnly,
-                onResetFilter = viewModel::resetFilter,
-                onSelectChannel = onSelectChannel,
-                onOpenSources = onOpenSources,
-                onToggleFavorite = { selectedChannel?.let { viewModel.toggleFavorite(it.id) } },
-                onSelectStream = viewModel::selectStream,
-                onRetry = viewModel::retry,
                 mediaPlayer = viewModel.mediaPlayer,
+                onStartPlay = onStartPlay,
+                onRetry = viewModel::retry,
+                onShowLines = { linesTarget = selectedChannel },
+                onExit = { isFullscreen = false },
             )
+        } else {
+            when {
+                isTv -> TvLiveLayout(
+                    channels = visibleChannels,
+                    totalChannels = channels.size,
+                    groups = groups,
+                    filter = filter,
+                    selectedChannelId = selectedChannelId,
+                    selectedChannel = selectedChannel,
+                    playback = playback,
+                    nowNext = nowNext,
+                    listState = listState,
+                    selectedFocusRequester = selectedFocusRequester,
+                    channelNumbers = channelNumbers,
+                    onQueryChange = viewModel::setQuery,
+                    onSelectGroup = viewModel::selectGroup,
+                    onToggleFavoriteOnly = viewModel::toggleFavoriteOnly,
+                    onResetFilter = viewModel::resetFilter,
+                    onSelectChannel = onSelectChannel,
+                    onOpenSources = onOpenSources,
+                    onToggleFavorite = { selectedChannel?.let { viewModel.toggleFavorite(it.id) } },
+                    onToggleFavoriteById = onToggleFavoriteById,
+                    onRetry = viewModel::retry,
+                    onStartPlay = onStartPlay,
+                    onShowLines = { selectedChannel?.let { linesTarget = it } },
+                    mediaPlayer = viewModel.mediaPlayer,
+                )
 
-            isWide -> WideLiveLayout(
-                channels = visibleChannels,
-                totalChannels = channels.size,
-                groups = groups,
-                filter = filter,
-                selectedChannelId = selectedChannelId,
-                selectedChannel = selectedChannel,
-                playback = playback,
-                nowNext = nowNext,
-                listState = listState,
-                onQueryChange = viewModel::setQuery,
-                onSelectGroup = viewModel::selectGroup,
-                onToggleFavoriteOnly = viewModel::toggleFavoriteOnly,
-                onResetFilter = viewModel::resetFilter,
-                onSelectChannel = onSelectChannel,
-                onOpenSources = onOpenSources,
-                onToggleFavorite = { selectedChannel?.let { viewModel.toggleFavorite(it.id) } },
-                onSelectStream = viewModel::selectStream,
-                onRetry = viewModel::retry,
-                mediaPlayer = viewModel.mediaPlayer,
-            )
+                isWide -> WideLiveLayout(
+                    channels = visibleChannels,
+                    totalChannels = channels.size,
+                    groups = groups,
+                    filter = filter,
+                    selectedChannelId = selectedChannelId,
+                    selectedChannel = selectedChannel,
+                    playback = playback,
+                    nowNext = nowNext,
+                    listState = listState,
+                    channelNumbers = channelNumbers,
+                    onQueryChange = viewModel::setQuery,
+                    onSelectGroup = viewModel::selectGroup,
+                    onToggleFavoriteOnly = viewModel::toggleFavoriteOnly,
+                    onResetFilter = viewModel::resetFilter,
+                    onSelectChannel = onSelectChannel,
+                    onOpenSources = onOpenSources,
+                    onToggleFavorite = { selectedChannel?.let { viewModel.toggleFavorite(it.id) } },
+                    onToggleFavoriteById = onToggleFavoriteById,
+                    onRetry = viewModel::retry,
+                    onStartPlay = onStartPlay,
+                    onShowLines = { selectedChannel?.let { linesTarget = it } },
+                    onEnterFullscreen = { isFullscreen = true },
+                    mediaPlayer = viewModel.mediaPlayer,
+                )
 
-            else -> MobileLiveLayout(
-                channels = visibleChannels,
-                totalChannels = channels.size,
-                groups = groups,
-                filter = filter,
-                selectedChannelId = selectedChannelId,
-                selectedChannel = selectedChannel,
-                playback = playback,
-                nowNext = nowNext,
-                listState = listState,
-                onQueryChange = viewModel::setQuery,
-                onSelectGroup = viewModel::selectGroup,
-                onToggleFavoriteOnly = viewModel::toggleFavoriteOnly,
-                onResetFilter = viewModel::resetFilter,
-                onSelectChannel = onSelectChannel,
-                onOpenSources = onOpenSources,
-                onToggleFavorite = { selectedChannel?.let { viewModel.toggleFavorite(it.id) } },
-                onSelectStream = viewModel::selectStream,
-                onRetry = viewModel::retry,
-                mediaPlayer = viewModel.mediaPlayer,
+                else -> MobileLiveLayout(
+                    channels = visibleChannels,
+                    totalChannels = channels.size,
+                    groups = groups,
+                    filter = filter,
+                    selectedChannelId = selectedChannelId,
+                    selectedChannel = selectedChannel,
+                    playback = playback,
+                    nowNext = nowNext,
+                    listState = listState,
+                    channelNumbers = channelNumbers,
+                    onQueryChange = viewModel::setQuery,
+                    onSelectGroup = viewModel::selectGroup,
+                    onToggleFavoriteOnly = viewModel::toggleFavoriteOnly,
+                    onResetFilter = viewModel::resetFilter,
+                    onSelectChannel = onSelectChannel,
+                    onOpenSources = onOpenSources,
+                    onToggleFavorite = { selectedChannel?.let { viewModel.toggleFavorite(it.id) } },
+                    onToggleFavoriteById = onToggleFavoriteById,
+                    onRetry = viewModel::retry,
+                    onStartPlay = onStartPlay,
+                    onShowLines = { selectedChannel?.let { linesTarget = it } },
+                    onEnterFullscreen = { isFullscreen = true },
+                    mediaPlayer = viewModel.mediaPlayer,
+                )
+            }
+        }
+
+        linesTarget?.let { channel ->
+            LinesDialog(
+                channel = channel,
+                activeStreamId = playback.stream?.id,
+                onSelect = { id ->
+                    linesTarget = null
+                    viewModel.selectStream(id)
+                },
+                onDismiss = { linesTarget = null },
             )
         }
     }
@@ -259,6 +328,7 @@ private fun MobileLiveLayout(
     playback: PlaybackUiState,
     nowNext: NowNext,
     listState: LazyListState,
+    channelNumbers: Map<String, Int>,
     onQueryChange: (String) -> Unit,
     onSelectGroup: (String?) -> Unit,
     onToggleFavoriteOnly: () -> Unit,
@@ -266,52 +336,66 @@ private fun MobileLiveLayout(
     onSelectChannel: (String) -> Unit,
     onOpenSources: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onSelectStream: (String) -> Unit,
+    onToggleFavoriteById: (String) -> Unit,
     onRetry: () -> Unit,
+    onStartPlay: () -> Unit,
+    onShowLines: () -> Unit,
+    onEnterFullscreen: () -> Unit,
     mediaPlayer: Player,
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        MobileTopBar(totalChannels = totalChannels, onOpenSources = onOpenSources)
-        Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-            PlayerCard(
-                player = mediaPlayer,
+    Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        // 输入法弹出时收起品牌栏/播放卡/当前频道面板，把空间让给搜索结果列表
+        val density = LocalDensity.current
+        val imeVisible = WindowInsets.ime.getBottom(density) > 0
+        if (!imeVisible) {
+            MobileTopBar(totalChannels = totalChannels, onOpenSources = onOpenSources)
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                PlayerCard(
+                    player = mediaPlayer,
+                    channel = selectedChannel,
+                    playback = playback,
+                    onRetry = onRetry,
+                    onStartPlay = onStartPlay,
+                    onShowLines = onShowLines,
+                    onEnterFullscreen = onEnterFullscreen,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                )
+            }
+            NowPlayingPanel(
                 channel = selectedChannel,
                 playback = playback,
+                nowNext = nowNext,
+                onToggleFavorite = onToggleFavorite,
                 onRetry = onRetry,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                onShowLines = onShowLines,
+                compact = true,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
             )
         }
-        NowPlayingPanel(
-            channel = selectedChannel,
-            playback = playback,
-            nowNext = nowNext,
-            onToggleFavorite = onToggleFavorite,
-            onSelectStream = onSelectStream,
-            onRetry = onRetry,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
-        )
         SearchField(
             value = filter.query,
             onValueChange = onQueryChange,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = if (imeVisible) 4.dp else 8.dp),
         )
         GroupChips(
             groups = groups,
             filter = filter,
             onSelectGroup = onSelectGroup,
             onToggleFavoriteOnly = onToggleFavoriteOnly,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = 2.dp),
         )
         ChannelList(
             channels = channels,
             selectedChannelId = selectedChannelId,
             playback = playback,
             listState = listState,
+            channelNumbers = channelNumbers,
             onSelectChannel = onSelectChannel,
+            onToggleFavorite = onToggleFavoriteById,
             emptyContent = {
                 FilterEmptyState(onReset = onResetFilter)
             },
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 2.dp),
         )
     }
 }
@@ -322,17 +406,16 @@ private fun MobileTopBar(
     onOpenSources: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 5.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            BrandLockup(emblemSize = 30.dp, wordSize = 20.sp)
-            Spacer(modifier = Modifier.height(1.dp))
+            BrandLockup(emblemSize = 26.dp, wordSize = 18.sp)
             Text(
                 text = stringResource(R.string.live_channel_count, totalChannels),
                 style = MaterialTheme.typography.labelSmall,
                 color = OpenLiveColors.textSecondary,
-                modifier = Modifier.padding(start = 38.dp),
+                modifier = Modifier.padding(start = 34.dp),
             )
         }
         Surface(
@@ -375,6 +458,7 @@ private fun WideLiveLayout(
     playback: PlaybackUiState,
     nowNext: NowNext,
     listState: LazyListState,
+    channelNumbers: Map<String, Int>,
     onQueryChange: (String) -> Unit,
     onSelectGroup: (String?) -> Unit,
     onToggleFavoriteOnly: () -> Unit,
@@ -382,11 +466,14 @@ private fun WideLiveLayout(
     onSelectChannel: (String) -> Unit,
     onOpenSources: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onSelectStream: (String) -> Unit,
+    onToggleFavoriteById: (String) -> Unit,
     onRetry: () -> Unit,
+    onStartPlay: () -> Unit,
+    onShowLines: () -> Unit,
+    onEnterFullscreen: () -> Unit,
     mediaPlayer: Player,
 ) {
-    Row(modifier = Modifier.fillMaxSize()) {
+    Row(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         ChannelPanel(
             channels = channels,
             totalChannels = totalChannels,
@@ -396,23 +483,28 @@ private fun WideLiveLayout(
             playback = playback,
             listState = listState,
             focusRequester = null,
+            channelNumbers = channelNumbers,
             onQueryChange = onQueryChange,
             onSelectGroup = onSelectGroup,
             onToggleFavoriteOnly = onToggleFavoriteOnly,
             onResetFilter = onResetFilter,
             onSelectChannel = onSelectChannel,
+            onToggleFavorite = onToggleFavoriteById,
             onOpenSources = onOpenSources,
             modifier = Modifier.width(360.dp).fillMaxHeight(),
         )
         Column(
             modifier = Modifier.weight(1f).fillMaxHeight().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PlayerCard(
                 player = mediaPlayer,
                 channel = selectedChannel,
                 playback = playback,
                 onRetry = onRetry,
+                onStartPlay = onStartPlay,
+                onShowLines = onShowLines,
+                onEnterFullscreen = onEnterFullscreen,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
             NowPlayingPanel(
@@ -420,8 +512,8 @@ private fun WideLiveLayout(
                 playback = playback,
                 nowNext = nowNext,
                 onToggleFavorite = onToggleFavorite,
-                onSelectStream = onSelectStream,
                 onRetry = onRetry,
+                onShowLines = onShowLines,
             )
         }
     }
@@ -441,6 +533,7 @@ private fun TvLiveLayout(
     nowNext: NowNext,
     listState: LazyListState,
     selectedFocusRequester: FocusRequester,
+    channelNumbers: Map<String, Int>,
     onQueryChange: (String) -> Unit,
     onSelectGroup: (String?) -> Unit,
     onToggleFavoriteOnly: () -> Unit,
@@ -448,11 +541,12 @@ private fun TvLiveLayout(
     onSelectChannel: (String) -> Unit,
     onOpenSources: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onSelectStream: (String) -> Unit,
+    onToggleFavoriteById: (String) -> Unit,
     onRetry: () -> Unit,
+    onStartPlay: () -> Unit,
+    onShowLines: () -> Unit,
     mediaPlayer: Player,
 ) {
-    var showLines by remember { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         PlayerSurface(
             player = mediaPlayer,
@@ -464,7 +558,7 @@ private fun TvLiveLayout(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
+                .height(180.dp)
                 .background(
                     Brush.verticalGradient(
                         listOf(OpenLiveColors.scrimTop, Color.Transparent),
@@ -474,8 +568,8 @@ private fun TvLiveLayout(
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 412.dp, top = 28.dp, end = 28.dp)
-                .fillMaxWidth(0.75f),
+                .padding(start = 436.dp, top = 44.dp, end = 48.dp)
+                .fillMaxWidth(0.78f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -519,15 +613,20 @@ private fun TvLiveLayout(
                         Spacer(modifier = Modifier.width(8.dp))
                         TvPillButton(
                             text = stringResource(R.string.live_lines_button, channel.streams.size),
-                            onClick = { showLines = true },
+                            onClick = onShowLines,
                         )
                     }
                 }
-                if (playback.status is PlaybackStatus.Failed) {
+                val status = playback.status
+                if (status is PlaybackStatus.Failed || status is PlaybackStatus.Idle || status is PlaybackStatus.Ended) {
                     Spacer(modifier = Modifier.width(8.dp))
                     TvPillButton(
-                        text = stringResource(R.string.live_retry),
-                        onClick = onRetry,
+                        text = if (status is PlaybackStatus.Idle) {
+                            stringResource(R.string.live_tap_to_play)
+                        } else {
+                            stringResource(R.string.live_retry)
+                        },
+                        onClick = if (status is PlaybackStatus.Idle) onStartPlay else onRetry,
                         prominent = true,
                         icon = {
                             Icon(
@@ -545,7 +644,7 @@ private fun TvLiveLayout(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = playbackStatusText(playback),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp),
                     color = if (playback.status is PlaybackStatus.Failed) {
                         OpenLiveColors.danger
                     } else {
@@ -562,11 +661,12 @@ private fun TvLiveLayout(
                     secondaryColor = Color(0xFFB5C4DA),
                     progressTrack = Color(0x55FFFFFF),
                     progressColor = OpenLiveColors.accent,
+                    largeText = true,
                 )
             }
         }
 
-        // 左侧频道面板
+        // 左侧频道面板（内容留出 TV 过扫描安全边距）
         Surface(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -574,56 +674,48 @@ private fun TvLiveLayout(
                 .width(384.dp),
             color = Color(0xF20A1424),
         ) {
-            ChannelPanel(
-                channels = channels,
-                totalChannels = totalChannels,
-                groups = groups,
-                filter = filter,
-                selectedChannelId = selectedChannelId,
-                playback = playback,
-                listState = listState,
-                focusRequester = selectedFocusRequester,
-                onQueryChange = onQueryChange,
-                onSelectGroup = onSelectGroup,
-                onToggleFavoriteOnly = onToggleFavoriteOnly,
-                onResetFilter = onResetFilter,
-                onSelectChannel = onSelectChannel,
-                onOpenSources = onOpenSources,
-                modifier = Modifier.fillMaxSize(),
-                compact = true,
-            )
+            Box(modifier = Modifier.fillMaxSize().padding(start = 24.dp, top = 36.dp, bottom = 44.dp)) {
+                ChannelPanel(
+                    channels = channels,
+                    totalChannels = totalChannels,
+                    groups = groups,
+                    filter = filter,
+                    selectedChannelId = selectedChannelId,
+                    playback = playback,
+                    listState = listState,
+                    focusRequester = selectedFocusRequester,
+                    channelNumbers = channelNumbers,
+                    onQueryChange = onQueryChange,
+                    onSelectGroup = onSelectGroup,
+                    onToggleFavoriteOnly = onToggleFavoriteOnly,
+                    onResetFilter = onResetFilter,
+                    onSelectChannel = onSelectChannel,
+                    onToggleFavorite = onToggleFavoriteById,
+                    onOpenSources = onOpenSources,
+                    modifier = Modifier.fillMaxSize(),
+                    compact = true,
+                )
+            }
         }
 
         // 底部遥控提示
         Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = 412.dp, end = 28.dp, bottom = 22.dp)
+                .padding(start = 436.dp, end = 48.dp, bottom = 44.dp)
                 .fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.live_tv_remote_hint),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0x99DDE7F6),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 15.sp),
+                color = Color(0xB3DDE7F6),
             )
             Spacer(modifier = Modifier.weight(1f))
             Text(
                 text = OpenLiveLinks.GITHUB_DISPLAY + "  ·  " + OpenLiveLinks.EMAIL,
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0x80DDE7F6),
-            )
-        }
-
-        if (showLines && selectedChannel != null) {
-            LinesDialog(
-                channel = selectedChannel,
-                activeStreamId = playback.stream?.id,
-                onSelect = { id ->
-                    showLines = false
-                    onSelectStream(id)
-                },
-                onDismiss = { showLines = false },
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                color = Color(0x99DDE7F6),
             )
         }
     }
@@ -641,11 +733,13 @@ private fun ChannelPanel(
     playback: PlaybackUiState,
     listState: LazyListState,
     focusRequester: FocusRequester?,
+    channelNumbers: Map<String, Int>,
     onQueryChange: (String) -> Unit,
     onSelectGroup: (String?) -> Unit,
     onToggleFavoriteOnly: () -> Unit,
     onResetFilter: () -> Unit,
     onSelectChannel: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onOpenSources: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
@@ -655,11 +749,18 @@ private fun ChannelPanel(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BrandLockup(emblemSize = 26.dp, wordSize = 17.sp)
+            BrandLockup(
+                emblemSize = if (compact) 28.dp else 26.dp,
+                wordSize = if (compact) 19.sp else 17.sp,
+            )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = stringResource(R.string.live_channel_count, totalChannels),
-                style = MaterialTheme.typography.labelSmall,
+                style = if (compact) {
+                    MaterialTheme.typography.labelSmall.copy(fontSize = 13.sp)
+                } else {
+                    MaterialTheme.typography.labelSmall
+                },
                 color = OpenLiveColors.textSecondary,
                 modifier = Modifier.weight(1f),
             )
@@ -721,7 +822,9 @@ private fun ChannelPanel(
             playback = playback,
             listState = listState,
             focusRequester = focusRequester,
+            channelNumbers = channelNumbers,
             onSelectChannel = onSelectChannel,
+            onToggleFavorite = onToggleFavorite,
             emptyContent = { FilterEmptyState(onReset = onResetFilter) },
             modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 2.dp),
         )
@@ -729,6 +832,236 @@ private fun ChannelPanel(
 }
 
 // ---------- 播放区 ----------
+
+@Composable
+private fun FullscreenIcon(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(18.dp)) {
+        val sizePx = this.size.minDimension
+        val inset = sizePx * 0.12f
+        val arm = sizePx * 0.34f
+        val strokeWidth = sizePx * 0.12f
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float) {
+            drawLine(
+                color = tint,
+                start = Offset(x1, y1),
+                end = Offset(x2, y2),
+                strokeWidth = strokeWidth,
+                cap = StrokeCap.Round,
+            )
+        }
+        // 左上
+        line(inset, arm, inset, inset)
+        line(inset, inset, arm, inset)
+        // 右上
+        line(sizePx - arm, inset, sizePx - inset, inset)
+        line(sizePx - inset, inset, sizePx - inset, arm)
+        // 左下
+        line(inset, sizePx - arm, inset, sizePx - inset)
+        line(inset, sizePx - inset, arm, sizePx - inset)
+        // 右下
+        line(sizePx - arm, sizePx - inset, sizePx - inset, sizePx - inset)
+        line(sizePx - inset, sizePx - inset, sizePx - inset, sizePx - arm)
+    }
+}
+
+@Composable
+private fun FullscreenPlayer(
+    channel: Channel,
+    playback: PlaybackUiState,
+    mediaPlayer: Player,
+    onStartPlay: () -> Unit,
+    onRetry: () -> Unit,
+    onShowLines: () -> Unit,
+    onExit: () -> Unit,
+) {
+    var controlsVisible by remember { mutableStateOf(true) }
+    LaunchedEffect(controlsVisible) {
+        if (controlsVisible) {
+            delay(3000)
+            controlsVisible = false
+        }
+    }
+    val interaction = remember { MutableInteractionSource() }
+    val exitDesc = stringResource(R.string.live_fullscreen_exit)
+    val status = playback.status
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+            ) { controlsVisible = !controlsVisible },
+    ) {
+        PlayerSurface(
+            player = mediaPlayer,
+            keepScreenOn = status.isActive(),
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        when (status) {
+            PlaybackStatus.Buffering -> Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    color = OpenLiveColors.accent,
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(32.dp),
+                )
+                Text(
+                    text = playbackStatusText(playback),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+            }
+
+            is PlaybackStatus.Failed -> Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = playbackFailureText(status.failure),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = OpenLiveColors.danger,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TvPillButton(
+                        text = stringResource(R.string.live_retry),
+                        onClick = onRetry,
+                        prominent = true,
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        },
+                    )
+                    if (channel.streams.size > 1) {
+                        TvPillButton(
+                            text = stringResource(R.string.live_switch_line),
+                            onClick = onShowLines,
+                        )
+                    }
+                }
+            }
+
+            PlaybackStatus.Idle -> Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.live_tap_to_play_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFDDE7F6),
+                    textAlign = TextAlign.Center,
+                )
+                TvPillButton(
+                    text = stringResource(R.string.live_tap_to_play),
+                    onClick = onStartPlay,
+                    prominent = true,
+                )
+            }
+
+            PlaybackStatus.Ended -> Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.live_status_ended),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                )
+                TvPillButton(
+                    text = stringResource(R.string.live_retry),
+                    onClick = onRetry,
+                    prominent = true,
+                )
+            }
+
+            PlaybackStatus.Playing -> Unit
+        }
+
+        if (controlsVisible) {
+            // 控件层单独避开刘海/挖孔/手势条；视频本身铺满整屏
+            Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0x99040A14),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            StatusDot(status = status)
+                            Text(
+                                text = channel.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 200.dp),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Surface(
+                        onClick = onExit,
+                        shape = CircleShape,
+                        color = Color(0x99040A14),
+                        border = BorderStroke(1.dp, Color(0x55FFFFFF)),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = exitDesc },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+                if (status is PlaybackStatus.Playing) {
+                    Text(
+                        text = playbackStatusText(playback),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xCCFFFFFF),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .background(Color(0x99040A14), RoundedCornerShape(50))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
@@ -760,10 +1093,15 @@ private fun PlayerCard(
     channel: Channel?,
     playback: PlaybackUiState,
     onRetry: () -> Unit,
+    onStartPlay: () -> Unit,
+    onShowLines: () -> Unit,
+    onEnterFullscreen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(22.dp)
     val status = playback.status
+    val interaction = remember { MutableInteractionSource() }
+    val fullscreenDesc = stringResource(R.string.live_fullscreen_enter)
     Box(
         modifier = modifier
             .clip(shape)
@@ -774,6 +1112,19 @@ private fun PlayerCard(
             player = player,
             keepScreenOn = status.isActive(),
             modifier = Modifier.fillMaxSize(),
+        )
+
+        // 视频区域的点击层：放在覆盖层下方，避免与播放/重试/换线/全屏按钮抢同一次点击
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = channel != null && status !is PlaybackStatus.Failed,
+                ) {
+                    if (status is PlaybackStatus.Idle) onStartPlay() else onEnterFullscreen()
+                },
         )
 
         // 顶部台标条
@@ -809,6 +1160,23 @@ private fun PlayerCard(
             }
         }
 
+        // 右上角全屏入口（手机 / 平板；TV 无全屏按钮）
+        Surface(
+            onClick = onEnterFullscreen,
+            shape = CircleShape,
+            color = Color(0x99040A14),
+            border = BorderStroke(1.dp, Color(0x44FFFFFF)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp)
+                .size(48.dp)
+                .semantics { contentDescription = fullscreenDesc },
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                FullscreenIcon(tint = Color.White, modifier = Modifier.size(17.dp))
+            }
+        }
+
         when (status) {
             PlaybackStatus.Buffering -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0x66000000)),
@@ -835,6 +1203,31 @@ private fun PlayerCard(
                 }
             }
 
+            PlaybackStatus.Idle -> Box(
+                modifier = Modifier.fillMaxSize().background(Color(0x88000000)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (channel != null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.live_tap_to_play_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFDDE7F6),
+                            textAlign = TextAlign.Center,
+                        )
+                        TvPillButton(
+                            text = stringResource(R.string.live_tap_to_play),
+                            onClick = onStartPlay,
+                            prominent = true,
+                        )
+                    }
+                }
+            }
+
             is PlaybackStatus.Failed -> Box(
                 modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
                 contentAlignment = Alignment.Center,
@@ -853,19 +1246,27 @@ private fun PlayerCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (channel != null) {
-                        TvPillButton(
-                            text = stringResource(R.string.live_retry),
-                            onClick = onRetry,
-                            prominent = true,
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(15.dp),
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TvPillButton(
+                                text = stringResource(R.string.live_retry),
+                                onClick = onRetry,
+                                prominent = true,
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                },
+                            )
+                            if (channel.streams.size > 1) {
+                                TvPillButton(
+                                    text = stringResource(R.string.live_switch_line),
+                                    onClick = onShowLines,
                                 )
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             }
@@ -874,14 +1275,23 @@ private fun PlayerCard(
                 modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = stringResource(R.string.live_status_ended),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.live_status_ended),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                    )
+                    TvPillButton(
+                        text = stringResource(R.string.live_retry),
+                        onClick = onRetry,
+                    )
+                }
             }
 
-            else -> Unit
+            PlaybackStatus.Playing -> Unit
         }
     }
 }
@@ -892,50 +1302,69 @@ private fun NowPlayingPanel(
     playback: PlaybackUiState,
     nowNext: NowNext,
     onToggleFavorite: () -> Unit,
-    onSelectStream: (String) -> Unit,
     onRetry: () -> Unit,
+    onShowLines: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
-    var showLines by remember { mutableStateOf(false) }
+    val status = playback.status
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(if (compact) 18.dp else 22.dp),
         color = OpenLiveColors.card,
         border = BorderStroke(1.dp, OpenLiveColors.strokeSoft),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(
+                horizontal = 14.dp,
+                vertical = if (compact) 7.dp else 12.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         text = channel?.name ?: stringResource(R.string.live_no_channel),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = if (compact) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.titleMedium
+                        },
                         fontWeight = FontWeight.Bold,
                         color = OpenLiveColors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StatusDot(status = playback.status)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = playbackStatusText(playback),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (playback.status is PlaybackStatus.Failed) {
-                                OpenLiveColors.danger
-                            } else {
-                                OpenLiveColors.textSecondary
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusDot(status = status)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    val statusLabel = if (compact && status is PlaybackStatus.Failed) {
+                        // 紧凑面板只显示短状态，完整失败原因在播放器遮罩上
+                        stringResource(R.string.live_status_failed)
+                    } else {
+                        playbackStatusText(playback)
                     }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = if (compact) 12.sp else 13.sp,
+                        ),
+                        color = if (status is PlaybackStatus.Failed) {
+                            OpenLiveColors.danger
+                        } else {
+                            OpenLiveColors.textSecondary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
                 }
                 if (channel != null) {
-                    if (playback.status is PlaybackStatus.Failed) {
+                    if (status is PlaybackStatus.Failed) {
                         Spacer(modifier = Modifier.width(4.dp))
                         TvPillButton(
                             text = stringResource(R.string.live_retry),
@@ -947,16 +1376,16 @@ private fun NowPlayingPanel(
                         Spacer(modifier = Modifier.width(6.dp))
                         TvPillButton(
                             text = stringResource(R.string.live_lines_button, channel.streams.size),
-                            onClick = { showLines = true },
+                            onClick = onShowLines,
                         )
                     }
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
                     val favDesc = stringResource(
                         if (channel.favorite) R.string.live_unfavorite_desc else R.string.live_favorite_desc,
                     )
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier.size(40.dp).semantics { contentDescription = favDesc },
+                        modifier = Modifier.size(48.dp).semantics { contentDescription = favDesc },
                     ) {
                         Icon(
                             imageVector = Icons.Default.Star,
@@ -968,34 +1397,37 @@ private fun NowPlayingPanel(
                 }
             }
             if (channel != null) {
-                EpgLine(nowNext = nowNext)
+                EpgLine(nowNext = nowNext, compact = compact)
             }
         }
-    }
-    if (showLines && channel != null) {
-        LinesDialog(
-            channel = channel,
-            activeStreamId = playback.stream?.id,
-            onSelect = { id ->
-                showLines = false
-                onSelectStream(id)
-            },
-            onDismiss = { showLines = false },
-        )
     }
 }
 
 @Composable
 private fun StatusDot(status: PlaybackStatus) {
     val color = statusColor(status)
+    val desc = when (status) {
+        PlaybackStatus.Playing -> stringResource(R.string.live_status_playing)
+        PlaybackStatus.Buffering -> stringResource(R.string.live_status_buffering)
+        is PlaybackStatus.Failed -> stringResource(R.string.live_status_failed)
+        PlaybackStatus.Ended -> stringResource(R.string.live_status_ended)
+        PlaybackStatus.Idle -> stringResource(R.string.live_status_idle)
+    }
     if (status is PlaybackStatus.Buffering) {
         CircularProgressIndicator(
             color = color,
             strokeWidth = 1.5.dp,
-            modifier = Modifier.size(10.dp),
+            modifier = Modifier
+                .size(10.dp)
+                .semantics { contentDescription = desc },
         )
     } else {
-        Box(modifier = Modifier.size(8.dp).background(color, CircleShape))
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(color, CircleShape)
+                .semantics { contentDescription = desc },
+        )
     }
 }
 
@@ -1020,9 +1452,26 @@ private fun SearchField(
     compact: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
+    // 本地输入立即回显，过滤条件做 150ms 轻量防抖；外部重置筛选时同步回输入框
+    var text by rememberSaveable { mutableStateOf(value) }
+    var lastSent by rememberSaveable { mutableStateOf(value) }
+    var clearFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(value) {
+        if (value != lastSent) {
+            text = value
+            lastSent = value
+        }
+    }
+    LaunchedEffect(text) {
+        if (text != lastSent) {
+            delay(150)
+            lastSent = text
+            onValueChange(text)
+        }
+    }
     OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+        value = text,
+        onValueChange = { text = it },
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
         shape = RoundedCornerShape(if (compact) 12.dp else 16.dp),
@@ -1047,13 +1496,22 @@ private fun SearchField(
                 modifier = Modifier.size(18.dp),
             )
         },
-        trailingIcon = if (value.isNotEmpty()) {
+        trailingIcon = if (text.isNotEmpty()) {
             {
                 IconButton(
                     onClick = {
+                        text = ""
+                        lastSent = ""
                         onValueChange("")
                         focusManager.clearFocus()
                     },
+                    modifier = Modifier
+                        .onFocusChanged { clearFocused = it.isFocused }
+                        .border(
+                            width = 1.5.dp,
+                            color = if (clearFocused) OpenLiveColors.accent else Color.Transparent,
+                            shape = CircleShape,
+                        ),
                 ) {
                     Icon(
                         imageVector = Icons.Default.Clear,
@@ -1067,7 +1525,12 @@ private fun SearchField(
             null
         },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        keyboardActions = KeyboardActions(onSearch = {
+            // 键盘搜索立即生效，不等待防抖
+            lastSent = text
+            onValueChange(text)
+            focusManager.clearFocus()
+        }),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = OpenLiveColors.card,
             unfocusedContainerColor = OpenLiveColors.card,
@@ -1086,7 +1549,24 @@ private fun GroupChips(
     onToggleFavoriteOnly: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val rowState = rememberLazyListState()
+    val selectedIndex = when {
+        filter.favoriteOnly -> 0
+        filter.group == null -> 1
+        else -> groups.indexOf(filter.group).takeIf { it >= 0 }?.let { it + 2 } ?: 1
+    }
+    // 从源管理页返回或筛选条件变化后，把当前选中的分组 chip 完整滚入可见区域（半截露边也算不可见）
+    LaunchedEffect(selectedIndex, groups) {
+        if (selectedIndex >= 0) {
+            val info = rowState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+            val fullyVisible = info != null &&
+                info.offset >= rowState.layoutInfo.viewportStartOffset &&
+                info.offset + info.size <= rowState.layoutInfo.viewportEndOffset
+            if (!fullyVisible) runCatching { rowState.animateScrollToItem(selectedIndex) }
+        }
+    }
     LazyRow(
+        state = rowState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1102,14 +1582,14 @@ private fun GroupChips(
         item(key = "all") {
             GroupChip(
                 label = stringResource(R.string.live_filter_all),
-                selected = filter.group == null,
+                selected = filter.group == null && !filter.favoriteOnly,
                 onClick = { onSelectGroup(null) },
             )
         }
         items(items = groups, key = { "group:$it" }) { group ->
             GroupChip(
                 label = group,
-                selected = filter.group == group,
+                selected = filter.group == group && !filter.favoriteOnly,
                 onClick = { onSelectGroup(if (filter.group == group) null else group) },
             )
         }
@@ -1154,7 +1634,7 @@ private fun GroupChip(
                 }
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = 140.dp),
@@ -1170,33 +1650,46 @@ private fun ChannelList(
     selectedChannelId: String?,
     playback: PlaybackUiState,
     listState: LazyListState,
+    channelNumbers: Map<String, Int>,
     onSelectChannel: (String) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     emptyContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
 ) {
+    val focusManager = LocalFocusManager.current
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    LaunchedEffect(isDragged) {
+        if (isDragged) focusManager.clearFocus()
+    }
     if (channels.isEmpty()) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             emptyContent()
         }
         return
     }
+    val selectedVisible = channels.any { it.id == selectedChannelId }
+    val focusRequesterRef = focusRequester
     LazyColumn(
         state = listState,
         modifier = modifier,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         itemsIndexed(items = channels, key = { _, channel -> channel.id }) { index, channel ->
             val selected = channel.id == selectedChannelId
+            val focusTarget = focusRequesterRef != null &&
+                ((selectedVisible && selected) || (!selectedVisible && index == 0))
             ChannelRow(
                 index = index,
+                number = channelNumbers[channel.id] ?: (index + 1),
                 channel = channel,
                 selected = selected,
                 status = if (selected) playback.status else null,
                 onClick = { onSelectChannel(channel.id) },
-                modifier = if (selected && focusRequester != null) {
-                    Modifier.focusRequester(focusRequester)
+                onToggleFavorite = { onToggleFavorite(channel.id) },
+                modifier = if (focusTarget) {
+                    Modifier.focusRequester(focusRequesterRef!!)
                 } else {
                     Modifier
                 },
@@ -1213,6 +1706,8 @@ private fun ChannelRow(
     status: PlaybackStatus?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    number: Int = index + 1,
+    onToggleFavorite: () -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(16.dp)
@@ -1237,7 +1732,7 @@ private fun ChannelRow(
             .background(background, shape)
             .border(1.dp, borderColor, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -1254,7 +1749,7 @@ private fun ChannelRow(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = (index + 1).toString().padStart(2, '0'),
+                text = number.toString().padStart(2, '0'),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = if (focused) Color.White else OpenLiveColors.accent,
@@ -1272,24 +1767,35 @@ private fun ChannelRow(
             )
             Text(
                 text = channel.group,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                 color = secondaryColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         if (status != null) {
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             StatusDot(status = status)
         }
-        if (channel.favorite) {
-            Spacer(modifier = Modifier.width(8.dp))
-            val desc = stringResource(R.string.live_favorite_desc)
+        val favDesc = stringResource(
+            if (channel.favorite) R.string.live_unfavorite_desc else R.string.live_favorite_desc,
+        )
+        IconButton(
+            onClick = onToggleFavorite,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics { contentDescription = favDesc },
+        ) {
             Icon(
                 imageVector = Icons.Default.Star,
-                contentDescription = desc,
-                tint = if (focused) Color(0xFF5A4300) else OpenLiveColors.gold,
-                modifier = Modifier.size(16.dp),
+                contentDescription = null,
+                tint = when {
+                    channel.favorite && focused -> Color(0xFF5A4300)
+                    channel.favorite -> OpenLiveColors.gold
+                    focused -> Color(0x9903151E)
+                    else -> OpenLiveColors.textMuted.copy(alpha = 0.6f)
+                },
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1345,52 +1851,68 @@ private fun LinesDialog(
                 )
                 channel.streams.forEachIndexed { index, stream ->
                     val active = stream.id == activeStreamId
-                    Surface(
-                        onClick = { if (!active) onSelect(stream.id) else onDismiss() },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (active) OpenLiveColors.accent.copy(alpha = 0.16f) else OpenLiveColors.cardElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (active) OpenLiveColors.accent else OpenLiveColors.strokeSoft,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+                    var optionFocused by remember(stream.id) { mutableStateOf(false) }
+                    val optionShape = RoundedCornerShape(12.dp)
+                    val optionBackground = when {
+                        optionFocused -> OpenLiveColors.accent
+                        active -> OpenLiveColors.accent.copy(alpha = 0.16f)
+                        else -> OpenLiveColors.cardElevated
+                    }
+                    val optionBorder = when {
+                        optionFocused || active -> OpenLiveColors.accent
+                        else -> OpenLiveColors.strokeSoft
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .onFocusChanged { optionFocused = it.isFocused }
+                            .clip(optionShape)
+                            .background(optionBackground, optionShape)
+                            .border(1.dp, optionBorder, optionShape)
+                            .clickable { if (!active) onSelect(stream.id) else onDismiss() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .background(
-                                        if (active) OpenLiveColors.accent else OpenLiveColors.textMuted,
-                                        CircleShape,
-                                    ),
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    when {
+                                        active -> if (optionFocused) Color(0xFF03151E) else OpenLiveColors.accent
+                                        optionFocused -> Color(0xFF03151E)
+                                        else -> OpenLiveColors.textMuted
+                                    },
+                                    CircleShape,
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stream.label.ifBlank { "${index + 1}" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = when {
+                                    optionFocused -> Color(0xFF03151E)
+                                    active -> OpenLiveColors.accent
+                                    else -> OpenLiveColors.textPrimary
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stream.label.ifBlank { "${index + 1}" },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (active) OpenLiveColors.accent else OpenLiveColors.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = stream.protocol.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OpenLiveColors.textMuted,
-                                )
-                            }
-                            if (active) {
-                                Text(
-                                    text = stringResource(R.string.live_lines_now_playing),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OpenLiveColors.accent,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
+                            Text(
+                                text = stream.protocol.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (optionFocused) Color(0xCC03151E) else OpenLiveColors.textMuted,
+                            )
+                        }
+                        if (active) {
+                            Text(
+                                text = stringResource(R.string.live_lines_now_playing),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (optionFocused) Color(0xFF03151E) else OpenLiveColors.accent,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
                 }
@@ -1411,16 +1933,31 @@ private fun EpgLine(
     secondaryColor: Color = OpenLiveColors.textSecondary,
     progressTrack: Color = OpenLiveColors.strokeSoft,
     progressColor: Color = OpenLiveColors.accent,
+    compact: Boolean = false,
+    largeText: Boolean = false,
 ) {
     if (!nowNext.hasPrograms) {
         Text(
             text = stringResource(R.string.live_epg_none),
-            style = MaterialTheme.typography.bodySmall,
+            style = when {
+                largeText -> MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp)
+                else -> MaterialTheme.typography.bodySmall
+            },
             color = secondaryColor,
         )
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val currentStyle = when {
+        largeText -> MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp)
+        compact -> MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp)
+        else -> MaterialTheme.typography.bodySmall
+    }
+    val nextStyle = when {
+        largeText -> MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp)
+        compact -> MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp)
+        else -> MaterialTheme.typography.labelSmall
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
         nowNext.current?.let { program ->
             val total = (program.endUtcMillis - program.startUtcMillis).coerceAtLeast(1L)
             val elapsed = (nowNext.nowUtcMillis - program.startUtcMillis).coerceIn(0L, total)
@@ -1431,7 +1968,7 @@ private fun EpgLine(
                     formatTime(program.endUtcMillis),
                     program.title,
                 ),
-                style = MaterialTheme.typography.bodySmall,
+                style = currentStyle,
                 color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1441,7 +1978,7 @@ private fun EpgLine(
                 progress = { elapsed.toFloat() / total.toFloat() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(if (compact) 3.dp else 4.dp)
                     .clip(RoundedCornerShape(2.dp))
                     .semantics { contentDescription = progressDesc },
                 color = progressColor,
@@ -1451,7 +1988,7 @@ private fun EpgLine(
         nowNext.next?.let { program ->
             Text(
                 text = stringResource(R.string.live_epg_next, formatTime(program.startUtcMillis), program.title),
-                style = MaterialTheme.typography.labelSmall,
+                style = nextStyle,
                 color = secondaryColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1541,6 +2078,7 @@ private fun TvPillButton(
     val contentColor = if (focused) Color(0xFF03151E) else OpenLiveColors.textPrimary
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
             .background(background, shape)
@@ -1578,6 +2116,7 @@ private fun EmptyState(
         modifier = modifier
             .fillMaxSize()
             .background(AppBackgroundBrush)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(28.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1637,20 +2176,24 @@ private fun EmptyState(
                         color = OpenLiveColors.textSecondary,
                         textAlign = TextAlign.Center,
                     )
-                    Surface(
-                        onClick = onImport,
-                        shape = RoundedCornerShape(50),
-                        color = OpenLiveColors.accent,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.live_empty_action),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF03151E),
-                            modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp),
-                        )
-                    }
                 }
+            }
+            // 空态（包括内置源正在载入时）都可以进入直播源管理页查看进度或手动处理
+            Surface(
+                onClick = onImport,
+                shape = RoundedCornerShape(50),
+                color = if (seeding != null) OpenLiveColors.cardElevated else OpenLiveColors.accent,
+                border = if (seeding != null) BorderStroke(1.dp, OpenLiveColors.accent.copy(alpha = 0.5f)) else null,
+            ) {
+                Text(
+                    text = stringResource(
+                        if (seeding != null) R.string.live_empty_view_sources else R.string.live_empty_action,
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (seeding != null) OpenLiveColors.accent else Color(0xFF03151D),
+                    modifier = Modifier.padding(horizontal = 26.dp, vertical = 12.dp),
+                )
             }
             Text(
                 text = stringResource(R.string.live_legal_short),

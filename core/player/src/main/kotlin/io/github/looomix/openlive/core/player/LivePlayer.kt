@@ -19,6 +19,12 @@ interface LivePlayer {
      */
     fun play(stream: Stream)
 
+    /** 临时暂停（保留媒体源与解码缓冲），用于短暂切到源管理页后快速续播。 */
+    fun pause() = Unit
+
+    /** 从暂停中恢复；尚未开始播放时等价于继续播放。 */
+    fun resume() = Unit
+
     fun stop()
 
     fun release()

@@ -127,6 +127,16 @@ class PlaybackController(
     /** 用户手动切到指定线路（该线路仍失败时会继续尝试其余线路）。 */
     fun selectStream(channel: Channel, streamId: String) = playChannel(channel, streamId)
 
+    /** 暂时暂停播放（保留线路与缓冲），用于打开源管理页等短时离开。 */
+    fun pause() {
+        runCatching { player.pause() }
+    }
+
+    /** 恢复暂停的播放（不改变当前状态流）。 */
+    fun resume() {
+        runCatching { player.resume() }
+    }
+
     fun stop() {
         job?.cancel()
         job = null

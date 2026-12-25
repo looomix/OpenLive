@@ -14,7 +14,7 @@ interface LiveDao {
     // ---------- 频道 / 线路 ----------
 
     @Transaction
-    @Query("SELECT * FROM channels WHERE hidden = 0 ORDER BY favorite DESC, sortIndex ASC, name ASC")
+    @Query("SELECT * FROM channels WHERE hidden = 0 ORDER BY sortIndex ASC, name ASC")
     fun observeChannels(): Flow<List<ChannelWithStreams>>
 
     @Query("SELECT * FROM channels")
@@ -28,6 +28,12 @@ interface LiveDao {
 
     @Query("DELETE FROM streams WHERE sourceId = :sourceId")
     suspend fun deleteStreamsBySource(sourceId: String)
+
+    @Query("SELECT COUNT(DISTINCT channelId) FROM streams WHERE sourceId = :sourceId")
+    suspend fun countChannelsBySource(sourceId: String): Int
+
+    @Query("SELECT COUNT(*) FROM streams WHERE sourceId = :sourceId")
+    suspend fun countStreamsBySource(sourceId: String): Int
 
     @Query("DELETE FROM channels WHERE id NOT IN (SELECT DISTINCT channelId FROM streams)")
     suspend fun deleteOrphanChannels()

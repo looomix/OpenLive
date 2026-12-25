@@ -111,6 +111,14 @@ class Media3LivePlayer(context: Context) : LivePlayer {
         exoPlayer.playWhenReady = true
     }
 
+    override fun pause() {
+        runCatching { exoPlayer.playWhenReady = false }
+    }
+
+    override fun resume() {
+        runCatching { exoPlayer.playWhenReady = true }
+    }
+
     override fun stop() {
         exoPlayer.stop()
         exoPlayer.clearMediaItems()

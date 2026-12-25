@@ -1,6 +1,7 @@
 package io.github.looomix.openlive.feature.live
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -9,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -90,6 +92,7 @@ import io.github.looomix.openlive.core.data.ImportFailure
 import io.github.looomix.openlive.core.data.ImportOutcome
 import io.github.looomix.openlive.core.data.PresetSources
 import io.github.looomix.openlive.core.data.PresetStatus
+import io.github.looomix.openlive.core.data.SourceStats
 import io.github.looomix.openlive.core.model.SourceKind
 import io.github.looomix.openlive.core.model.SourceSubscription
 import kotlinx.coroutines.delay
@@ -120,6 +123,7 @@ fun SourcesScreen(
     val lastOutcome by viewModel.lastOutcome.collectAsStateWithLifecycle()
     val notice by viewModel.notice.collectAsStateWithLifecycle()
     val restoreDraft by viewModel.restoreDraft.collectAsStateWithLifecycle()
+    val sourceStats by viewModel.sourceStats.collectAsStateWithLifecycle()
 
     val presetSeeding = presetStatus as? PresetStatus.Seeding
     val anyOperation = busy || presetSeeding != null || activeImportId != null
@@ -135,9 +139,10 @@ fun SourcesScreen(
         showAddDialog = true
     }
 
-    // 新增源导入失败：自动重新打开对话框并回填草稿
-    LaunchedEffect(restoreDraft) {
+    // 新增源导入失败：先让用户看到失败原因弹窗，点「好的」后再自动打开对话框并回填草稿
+    LaunchedEffect(restoreDraft, lastOutcome) {
         val draft = restoreDraft ?: return@LaunchedEffect
+        if (lastOutcome != null) return@LaunchedEffect
         openAddDialog(draft)
         viewModel.consumeRestoreDraft()
     }
@@ -151,12 +156,20 @@ fun SourcesScreen(
 
     val sortedSubscriptions = remember(subscriptions) {
         subscriptions.sortedWith(
-            compareByDescending<SourceSubscription> { PresetSources.isPreset(it.id) }
+            compareBy<SourceSubscription> { if (PresetSources.isPreset(it.id)) 0 else 1 }
+                .thenBy {
+                    if (PresetSources.isPreset(it.id) && it.kind == SourceKind.XMLTV_EPG) 1 else 0
+                }
                 .thenBy { it.name },
         )
     }
 
-    Box(modifier = modifier.fillMaxSize().background(AppBackgroundBrush)) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(AppBackgroundBrush)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
             SourcesTopBar(
                 count = subscriptions.size,
@@ -165,10 +178,18 @@ fun SourcesScreen(
                 onAdd = { openAddDialog() },
             )
 
+            // 内置源首次载入用顶部行内横幅提示，不弹模态框，用户可以返回直播页或继续浏览
+            if (presetSeeding != null) {
+                PresetSeedingBanner(sourceName = presetSeeding.currentName)
+            }
+
             if (sortedSubscriptions.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(28.dp),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 28.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -210,8 +231,12 @@ fun SourcesScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(items = sortedSubscriptions, key = { it.id }) { subscription ->
+                        val refreshing = progress?.sourceId == subscription.id ||
+                            activeImportId == subscription.id
                         SubscriptionCard(
                             subscription = subscription,
+                            stats = sourceStats[subscription.id],
+                            refreshing = refreshing,
                             enabled = !anyOperation,
                             onRefresh = { viewModel.refresh(subscription) },
                             onDelete = { deleteTarget = subscription },
@@ -225,15 +250,24 @@ fun SourcesScreen(
             }
         }
 
-        // 底部轻提示（源没有变化）
-        if (notice == SourceNotice.UpToDate) {
+        // 底部轻提示（源没有变化 / 删除失败）
+        val noticeText = when (notice) {
+            SourceNotice.UpToDate -> stringResource(R.string.sources_up_to_date)
+            SourceNotice.DeleteFailed -> stringResource(R.string.sources_delete_failed)
+            null -> null
+        }
+        if (noticeText != null) {
+            val isError = notice == SourceNotice.DeleteFailed
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 24.dp, vertical = 24.dp),
                 shape = RoundedCornerShape(50),
                 color = OpenLiveColors.cardElevated,
-                border = BorderStroke(1.dp, OpenLiveColors.accent.copy(alpha = 0.5f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (isError) OpenLiveColors.danger.copy(alpha = 0.6f) else OpenLiveColors.accent.copy(alpha = 0.5f),
+                ),
                 shadowElevation = 8.dp,
             ) {
                 Row(
@@ -242,13 +276,13 @@ fun SourcesScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = if (isError) Icons.Default.Warning else Icons.Default.Check,
                         contentDescription = null,
-                        tint = OpenLiveColors.accent,
+                        tint = if (isError) OpenLiveColors.danger else OpenLiveColors.accent,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = stringResource(R.string.sources_up_to_date),
+                        text = noticeText,
                         style = MaterialTheme.typography.labelLarge,
                         color = OpenLiveColors.textPrimary,
                     )
@@ -274,16 +308,30 @@ fun SourcesScreen(
 
     deleteTarget?.let { target ->
         val builtin = PresetSources.isPreset(target.id)
+        val targetStats = sourceStats[target.id]
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text(stringResource(R.string.sources_delete_title)) },
             text = {
-                Text(
-                    text = stringResource(
-                        if (builtin) R.string.sources_delete_builtin_body else R.string.sources_delete_body,
-                        target.name,
-                    ),
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            if (builtin) R.string.sources_delete_builtin_body else R.string.sources_delete_body,
+                            target.name,
+                        ),
+                    )
+                    if (targetStats != null && target.kind != SourceKind.XMLTV_EPG) {
+                        Text(
+                            text = stringResource(
+                                R.string.sources_stats_summary,
+                                targetStats.channelCount,
+                                targetStats.streamCount,
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = OpenLiveColors.textSecondary,
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -306,23 +354,56 @@ fun SourcesScreen(
         )
     }
 
-    // 导入进度：手动导入可取消，内置源首次载入时不可取消（应用级任务）
-    val progressLabel = when {
-        progress != null -> progress?.sourceName.orEmpty()
-        presetSeeding != null -> presetSeeding.currentName
-        else -> null
-    }
-    if (progressLabel != null && (progress != null || presetSeeding != null)) {
+    // 只有「添加源」的新导入才需要可取消的进度对话框；刷新与内置源载入使用卡片/顶部行内进度
+    val newImportProgress = progress?.takeIf { it.isNewImport }
+    if (newImportProgress != null) {
         ImportProgressDialog(
-            sourceName = progressLabel,
-            isPreset = progress == null,
-            cancellable = progress?.cancellable == true && presetSeeding == null,
+            sourceName = newImportProgress.sourceName,
+            cancellable = newImportProgress.cancellable,
             onCancel = { viewModel.cancelImport() },
         )
     }
 
     lastOutcome?.let { named ->
         ImportResultDialog(named = named, onDismiss = viewModel::dismissOutcome)
+    }
+}
+
+@Composable
+private fun PresetSeedingBanner(sourceName: String) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = OpenLiveColors.accent.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, OpenLiveColors.accent.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(
+                color = OpenLiveColors.accent,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.sources_importing_preset, sourceName),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = OpenLiveColors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = stringResource(R.string.sources_importing_wait),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OpenLiveColors.textSecondary,
+                )
+            }
+        }
     }
 }
 
@@ -334,6 +415,12 @@ private fun AboutSection(
 ) {
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
+    val openFailedText = stringResource(R.string.about_open_failed)
+    fun openExternal(uri: String) {
+        runCatching { uriHandler.openUri(uri) }.onFailure {
+            Toast.makeText(context, openFailedText, Toast.LENGTH_SHORT).show()
+        }
+    }
     val version = remember(context) {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
@@ -381,12 +468,12 @@ private fun AboutSection(
                 AboutLinkRow(
                     label = stringResource(R.string.about_github_label),
                     value = OpenLiveLinks.GITHUB_DISPLAY,
-                    onClick = { runCatching { uriHandler.openUri(OpenLiveLinks.GITHUB_URL) } },
+                    onClick = { openExternal(OpenLiveLinks.GITHUB_URL) },
                 )
                 AboutLinkRow(
                     label = stringResource(R.string.about_email_label),
                     value = OpenLiveLinks.EMAIL,
-                    onClick = { runCatching { uriHandler.openUri("mailto:${OpenLiveLinks.EMAIL}") } },
+                    onClick = { openExternal("mailto:${OpenLiveLinks.EMAIL}") },
                 )
             }
         }
@@ -404,6 +491,7 @@ private fun AboutLinkRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
             .background(if (focused) OpenLiveColors.cardElevated else Color.Transparent, shape)
@@ -447,6 +535,8 @@ private fun SourcesTopBar(
     onBack: () -> Unit,
     onAdd: () -> Unit,
 ) {
+    var backFocused by remember { mutableStateOf(false) }
+    var addFocused by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 8.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -454,7 +544,14 @@ private fun SourcesTopBar(
         val backDesc = stringResource(R.string.sources_back_desc)
         IconButton(
             onClick = onBack,
-            modifier = Modifier.semantics { contentDescription = backDesc },
+            modifier = Modifier
+                .onFocusChanged { backFocused = it.isFocused }
+                .border(
+                    width = 1.5.dp,
+                    color = if (backFocused) OpenLiveColors.accent else Color.Transparent,
+                    shape = CircleShape,
+                )
+                .semantics { contentDescription = backDesc },
         ) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -479,6 +576,13 @@ private fun SourcesTopBar(
             enabled = addEnabled,
             shape = RoundedCornerShape(50),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier
+                .onFocusChanged { addFocused = it.isFocused }
+                .border(
+                    width = 1.5.dp,
+                    color = if (addFocused) OpenLiveColors.textPrimary.copy(alpha = 0.85f) else Color.Transparent,
+                    shape = RoundedCornerShape(50),
+                ),
             colors = ButtonDefaults.buttonColors(
                 containerColor = OpenLiveColors.accent,
                 contentColor = Color(0xFF03151E),
@@ -500,6 +604,8 @@ private fun SourcesTopBar(
 @Composable
 private fun SubscriptionCard(
     subscription: SourceSubscription,
+    stats: SourceStats?,
+    refreshing: Boolean,
     enabled: Boolean,
     onRefresh: () -> Unit,
     onDelete: () -> Unit,
@@ -597,6 +703,50 @@ private fun SubscriptionCard(
                 )
             }
 
+            stats?.let { item ->
+                if (subscription.kind == SourceKind.XMLTV_EPG) {
+                    Text(
+                        text = stringResource(R.string.sources_stats_epg),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OpenLiveColors.accent,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (item.success) Icons.Default.Check else Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = if (item.success) OpenLiveColors.accent else OpenLiveColors.danger,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.sources_stats_summary,
+                                    item.channelCount,
+                                    item.streamCount,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OpenLiveColors.textSecondary,
+                            )
+                        }
+                        if (!item.success) {
+                            Text(
+                                text = stringResource(R.string.sources_stats_failed) +
+                                    " · " + sourceFailureShortText(item.failureCode),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OpenLiveColors.danger,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (neverImported) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -629,15 +779,25 @@ private fun SubscriptionCard(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 SourceActionButton(
-                    text = stringResource(R.string.sources_refresh),
+                    text = stringResource(
+                        if (refreshing) R.string.source_importing_short else R.string.sources_refresh,
+                    ),
                     icon = {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                        )
+                        if (refreshing) {
+                            CircularProgressIndicator(
+                                color = OpenLiveColors.accent,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                            )
+                        }
                     },
-                    enabled = enabled,
+                    enabled = enabled && !refreshing,
                     onClick = onRefresh,
                     modifier = Modifier.weight(1f),
                 )
@@ -684,6 +844,7 @@ private fun SourceActionButton(
     }
     Row(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .onFocusChanged { focused = it.isFocused }
             .clip(shape)
             .background(background, shape)
@@ -744,8 +905,13 @@ private fun AddSourceDialog(
                 )
             }
             url = uri.toString()
+            val pickedName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
             if (name.isBlank()) {
-                name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
+                name = pickedName
+            }
+            // 本地选择 .xml / 名称含 epg 的文件时，自动预选 XMLTV 节目单类型
+            if (pickedName.endsWith(".xml", ignoreCase = true) || pickedName.contains("epg", ignoreCase = true)) {
+                kindName = SourceKind.XMLTV_EPG.name
             }
         }
     }
@@ -753,25 +919,33 @@ private fun AddSourceDialog(
     val urlInvalid = url.isNotBlank() && !SourceInput.isValidUrl(url)
     val duplicated = url.isNotBlank() && !urlInvalid && isDuplicate(url)
     val epgInvalid = kind != SourceKind.XMLTV_EPG && !SourceInput.isValidEpgUrl(epgUrl)
+    val legalNeedsAttention = url.isNotBlank() && !urlInvalid && !duplicated && !epgInvalid && !legalConfirmed
     val canImport = url.isNotBlank() && !urlInvalid && !duplicated && !epgInvalid && legalConfirmed && !busy
+    val blockingHint = when {
+        canImport || busy -> null
+        url.isBlank() -> stringResource(R.string.source_block_hint_url)
+        legalNeedsAttention -> stringResource(R.string.source_block_hint_legal)
+        else -> null
+    }
 
     Dialog(
         onDismissRequest = { if (!busy) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val dialogMaxHeight = if (maxHeight < 680.dp) maxHeight else 680.dp
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
-                    .heightIn(max = 680.dp),
+                    .heightIn(max = dialogMaxHeight),
                 shape = RoundedCornerShape(26.dp),
                 color = OpenLiveColors.card,
                 border = BorderStroke(1.dp, OpenLiveColors.stroke),
@@ -822,8 +996,28 @@ private fun AddSourceDialog(
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
-                        label = { Text(stringResource(R.string.source_url_label)) },
-                        placeholder = { Text(stringResource(R.string.source_url_hint)) },
+                        label = {
+                            Text(
+                                stringResource(
+                                    if (kind == SourceKind.XMLTV_EPG) {
+                                        R.string.source_url_label_epg
+                                    } else {
+                                        R.string.source_url_label
+                                    },
+                                ),
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                stringResource(
+                                    if (kind == SourceKind.XMLTV_EPG) {
+                                        R.string.source_url_hint_epg
+                                    } else {
+                                        R.string.source_url_hint
+                                    },
+                                ),
+                            )
+                        },
                         isError = urlInvalid || duplicated,
                         supportingText = when {
                             urlInvalid -> {
@@ -908,7 +1102,10 @@ private fun AddSourceDialog(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = OpenLiveColors.cardElevated,
-                        border = BorderStroke(1.dp, OpenLiveColors.strokeSoft),
+                        border = BorderStroke(
+                            1.dp,
+                            if (legalNeedsAttention) OpenLiveColors.warning.copy(alpha = 0.7f) else OpenLiveColors.strokeSoft,
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clickable { legalConfirmed = !legalConfirmed }.padding(4.dp),
@@ -933,6 +1130,16 @@ private fun AddSourceDialog(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (blockingHint != null) {
+                            Text(
+                                text = blockingHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OpenLiveColors.warning,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                         TextButton(onClick = onDismiss, enabled = !busy) {
                             Text(stringResource(R.string.live_cancel))
                         }
@@ -1018,7 +1225,6 @@ private fun KindChip(option: SourceKind, selected: SourceKind, onSelect: (Source
 @Composable
 private fun ImportProgressDialog(
     sourceName: String,
-    isPreset: Boolean,
     cancellable: Boolean,
     onCancel: () -> Unit,
 ) {
@@ -1044,10 +1250,7 @@ private fun ImportProgressDialog(
                         modifier = Modifier.size(34.dp),
                     )
                     Text(
-                        text = stringResource(
-                            if (isPreset) R.string.sources_importing_preset else R.string.sources_importing_named,
-                            sourceName,
-                        ),
+                        text = stringResource(R.string.sources_importing_named, sourceName),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = OpenLiveColors.textPrimary,
@@ -1201,6 +1404,26 @@ private fun fetchFailureText(failure: FetchFailure): String = when (failure) {
             stringResource(R.string.fetch_failure_unexpected, detail)
         }
     }
+}
+
+@Composable
+private fun sourceFailureShortText(code: String?): String = when {
+    code == null -> stringResource(R.string.source_failure_unexpected_generic)
+    code.startsWith("http_") -> stringResource(
+        R.string.fetch_failure_http,
+        code.removePrefix("http_").toIntOrNull() ?: 0,
+    )
+
+    code == "timeout" -> stringResource(R.string.fetch_failure_timeout)
+    code == "network" -> stringResource(R.string.fetch_failure_network)
+    code == "redirects" -> stringResource(R.string.fetch_failure_too_many_redirects)
+    code == "invalid_redirect" -> stringResource(R.string.fetch_failure_invalid_redirect)
+    code == "too_large" -> stringResource(R.string.fetch_failure_response_too_large)
+    code == "decompressed_too_large" -> stringResource(R.string.fetch_failure_decompressed_too_large)
+    code == "local_unavailable" -> stringResource(R.string.fetch_failure_local_unavailable)
+    code == "empty_playlist" -> stringResource(R.string.source_failure_empty_playlist)
+    code == "empty_epg" -> stringResource(R.string.source_failure_empty_epg)
+    else -> stringResource(R.string.source_failure_unexpected_generic)
 }
 
 @Composable
