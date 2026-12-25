@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
@@ -72,12 +73,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -172,7 +175,7 @@ fun SourcesScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.widthIn(max = 420.dp),
                     ) {
-                        BrandMark(size = 64.dp)
+                        BrandLockup(emblemSize = 50.dp, wordSize = 29.sp, showDot = true)
                         Text(
                             text = stringResource(R.string.sources_empty_title),
                             style = MaterialTheme.typography.headlineSmall,
@@ -196,6 +199,8 @@ fun SourcesScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(stringResource(R.string.sources_add), fontWeight = FontWeight.Bold)
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AboutSection(modifier = Modifier.fillMaxWidth(), compact = true)
                     }
                 }
             } else {
@@ -211,6 +216,10 @@ fun SourcesScreen(
                             onRefresh = { viewModel.refresh(subscription) },
                             onDelete = { deleteTarget = subscription },
                         )
+                    }
+                    item {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        AboutSection(modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -314,6 +323,120 @@ fun SourcesScreen(
 
     lastOutcome?.let { named ->
         ImportResultDialog(named = named, onDismiss = viewModel::dismissOutcome)
+    }
+}
+
+/** 软件内展示的项目主页与联系邮箱（README 不放邮箱），点击分别打开浏览器 / 邮件应用。 */
+@Composable
+private fun AboutSection(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val version = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty()
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = OpenLiveColors.card,
+        border = BorderStroke(1.dp, OpenLiveColors.strokeSoft),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(if (compact) 14.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BrandLockup(
+                    emblemSize = if (compact) 28.dp else 32.dp,
+                    wordSize = if (compact) 18.sp else 20.sp,
+                    showDot = true,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                if (version.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = OpenLiveColors.accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, OpenLiveColors.accent.copy(alpha = 0.35f)),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.about_version, version),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OpenLiveColors.accent,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            Text(
+                text = stringResource(R.string.about_tagline),
+                style = MaterialTheme.typography.bodySmall,
+                color = OpenLiveColors.textSecondary,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AboutLinkRow(
+                    label = stringResource(R.string.about_github_label),
+                    value = OpenLiveLinks.GITHUB_DISPLAY,
+                    onClick = { runCatching { uriHandler.openUri(OpenLiveLinks.GITHUB_URL) } },
+                )
+                AboutLinkRow(
+                    label = stringResource(R.string.about_email_label),
+                    value = OpenLiveLinks.EMAIL,
+                    onClick = { runCatching { uriHandler.openUri("mailto:${OpenLiveLinks.EMAIL}") } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(if (focused) OpenLiveColors.cardElevated else Color.Transparent, shape)
+            .border(
+                1.dp,
+                if (focused) OpenLiveColors.accent.copy(alpha = 0.6f) else OpenLiveColors.strokeSoft,
+                shape,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = OpenLiveColors.textMuted,
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = OpenLiveColors.accent,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            tint = OpenLiveColors.textMuted,
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

@@ -1,5 +1,4 @@
 <resources>
-    <string name="live_title">OpenLive</string>
     <string name="live_no_channel">No channel selected</string>
     <string name="live_status_idle">Idle</string>
     <string name="live_status_buffering">Buffering…</string>
@@ -123,4 +122,8 @@
     <string name="fetch_failure_local_unavailable">Unable to open local file</string>
     <string name="fetch_failure_unexpected">Read failed: %1$s</string>
     <string name="fetch_failure_unexpected_generic">Read failed</string>
+    <string name="about_version">v%1$s</string>
+    <string name="about_tagline">Pure open-source live TV player · Android phone &amp; TV</string>
+    <string name="about_github_label">GitHub project</string>
+    <string name="about_email_label">Contact</string>
 </resources>

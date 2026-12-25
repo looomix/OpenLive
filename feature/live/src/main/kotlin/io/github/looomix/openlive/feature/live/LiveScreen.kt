@@ -325,18 +325,14 @@ private fun MobileTopBar(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BrandMark(size = 34.dp)
-        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.live_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            BrandLockup(emblemSize = 30.dp, wordSize = 20.sp)
+            Spacer(modifier = Modifier.height(1.dp))
             Text(
                 text = stringResource(R.string.live_channel_count, totalChannels),
                 style = MaterialTheme.typography.labelSmall,
                 color = OpenLiveColors.textSecondary,
+                modifier = Modifier.padding(start = 38.dp),
             )
         }
         Surface(
@@ -611,6 +607,12 @@ private fun TvLiveLayout(
                 style = MaterialTheme.typography.labelMedium,
                 color = Color(0x99DDE7F6),
             )
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                text = OpenLiveLinks.GITHUB_DISPLAY + "  ·  " + OpenLiveLinks.EMAIL,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0x80DDE7F6),
+            )
         }
 
         if (showLines && selectedChannel != null) {
@@ -653,21 +655,14 @@ private fun ChannelPanel(
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, top = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BrandMark(size = 28.dp)
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.live_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
-                Text(
-                    text = stringResource(R.string.live_channel_count, totalChannels),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OpenLiveColors.textSecondary,
-                )
-            }
+            BrandLockup(emblemSize = 26.dp, wordSize = 17.sp)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.live_channel_count, totalChannels),
+                style = MaterialTheme.typography.labelSmall,
+                color = OpenLiveColors.textSecondary,
+                modifier = Modifier.weight(1f),
+            )
             if (compact) {
                 TvPillButton(
                     text = stringResource(R.string.live_sources_button),
@@ -1591,7 +1586,7 @@ private fun EmptyState(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.widthIn(max = 420.dp),
         ) {
-            BrandMark(size = 72.dp)
+            BrandLockup(emblemSize = 62.dp, wordSize = 36.sp, showDot = true)
             when {
                 seeding != null -> {
                     Text(

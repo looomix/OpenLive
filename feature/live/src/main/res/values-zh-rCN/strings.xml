@@ -1,5 +1,4 @@
 <resources>
-    <string name="live_title">OpenLive</string>
     <string name="live_no_channel">未选择频道</string>
     <string name="live_status_idle">空闲</string>
     <string name="live_status_buffering">缓冲中…</string>
@@ -123,4 +122,8 @@
     <string name="fetch_failure_local_unavailable">无法打开本地文件</string>
     <string name="fetch_failure_unexpected">读取失败：%1$s</string>
     <string name="fetch_failure_unexpected_generic">读取失败</string>
+    <string name="about_version">v%1$s</string>
+    <string name="about_tagline">纯净开源电视直播播放器 · 安卓手机与电视通用</string>
+    <string name="about_github_label">GitHub 项目主页</string>
+    <string name="about_email_label">联系邮箱</string>
 </resources>
