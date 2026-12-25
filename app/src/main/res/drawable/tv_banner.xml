@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180"
+    tools:ignore="UnusedResources,VectorRaster">
+    <!-- 背景 -->
+    <path
+        android:fillColor="#0E2B4F"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- 屏幕 -->
+    <path
+        android:fillColor="#13213C"
+        android:pathData="M30,40h260v84h-260z" />
+    <!-- 播放三角 -->
+    <path
+        android:fillColor="#E9FBFF"
+        android:pathData="M138,58 L192,82 L138,106 Z" />
+    <!-- 底部进度线 -->
+    <path
+        android:fillColor="#3BD6F5"
+        android:pathData="M60,142h200v6h-200z" />
+</vector>

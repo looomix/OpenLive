@@ -1,0 +1,32 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      # 纯 JVM 模块，不依赖 Android SDK，最先跑以获得最快反馈
+      - name: Unit tests
+        run: gradle :core:parser:test :core:data:testDebugUnitTest :core:player:testDebugUnitTest :feature:live:testDebugUnitTest --stacktrace
+
+      - name: Assemble debug APKs (mobile + TV)
+        run: gradle :app:assembleMobileDebug :app:assembleTvDebug --stacktrace
+
+      - name: Lint debug
+        run: gradle :app:lintMobileDebug :app:lintTvDebug --stacktrace
