@@ -4,16 +4,16 @@
 
 **纯净开源的 Android TV / 手机电视直播播放器**：一套 Kotlin + Compose 代码，同时产出手机端与 TV 端两个 APK；无广告、无统计、无账号、不做影视点播聚合。
 
-- 当前版本：`v0.6.0`（versionCode 7）· 正式签名版见 [Releases](https://github.com/looomix/OpenLive/releases)
+- 当前版本：`v0.6.1`（versionCode 8）· 正式签名版见 [Releases](https://github.com/looomix/OpenLive/releases)
 - 许可：GPL-3.0（见 [LICENSE](LICENSE)）· 使用前请阅读 [DISCLAIMER.md](DISCLAIMER.md)
 - 方案与调研：[docs/方案.md](docs/方案.md)（48 个 GitHub 同类项目调研 + 28 条建议）
 
 ## 功能
 
 - **直播源**：M3U / M3U8（兼容单/双引号属性）、TXT（`频道名,地址` + `分组,#genre#`，支持 `地址1#地址2` 多备用线路）、本地文件（SAF）导入；导入前需勾选来源合法确认（未填地址 / 未勾选时在按钮旁提示原因）；支持刷新（ETag / Last-Modified 条件请求，按钮行内显示进度）、取消导入、失败先弹原因再回填草稿、删除确认展示频道/线路数、删除失败提示；卡片展示该源贡献的频道数与线路数，以及上次刷新失败原因；所有写操作串行执行
-- **内置源**：**首次启动后台自动导入**两个第三方公开地址（只预置 URL，不打包内容；可删除，删除后不会再自动加回；单项失败下次冷启动继续重试），首次导入在直播页非阻塞展示进度，可随时进入源管理：
-  - 直播源 `https://gh-proxy.com/raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u`
-  - 节目单 `http://epg.51zmt.top:8000/e.xml.gz`（gzip 自动解压）
+- **内置源**：**首次启动后台自动导入**两个由 `looomix/iptv-Config` 生成、经镜像访问的公开地址（只预置 URL，不打包内容；可删除，删除后不会再自动加回；单项失败下次冷启动继续重试），首次导入在直播页非阻塞展示进度，可随时进入源管理：
+  - 直播源 `https://gh-proxy.com/https://raw.githubusercontent.com/looomix/iptv-Config/output/live.m3u`
+  - 节目单 `https://ghproxy.net/https://raw.githubusercontent.com/looomix/iptv-Config/output/epg.xml.gz`（gzip 自动解压）
 - **播放**：Media3 / ExoPlayer（HLS、HTTP 渐进式、RTSP；`rtp://` / `udp://` 组播提示先经 rtp2httpd / udpxy 转单播）；首选线路优先、失败或首帧 8 秒超时自动换线、失败遮罩可直接重试或换线；音频焦点、播放期间保持唤醒；首次启动或移动网络下不自动起播（显示「点击播放」），之后 Wi-Fi / 非计费网络自动续播上次可播频道；切到源管理页或退后台自动暂停并保留缓冲，返回后无缝续播
 - **全屏观看**：播放中点击视频或右上角全屏按钮进入全屏（铺满整屏、避开刘海与手势条）；点屏幕切换控件显隐，3 秒无操作自动淡出；返回键或右上角关闭退出全屏；横竖屏旋转、切后台恢复均保持全屏与播放进度
 - **频道**：搜索（输入轻量防抖，键盘弹出时自动收起播放区让结果可见，拖动列表或选台自动收起键盘）、分组筛选（全部/收藏互斥，分组标签半露时自动完整滚入）、收藏（列表不跳行，行尾星标可直接点选，不触发换台）、多线路切换、失败重试、分类失效自动回退；列表序号稳定不随收藏变化；筛选变化回到顶部，换台后才滚动到选中频道
@@ -29,8 +29,8 @@
 
 | 形态 | Release 产物 | applicationId | 入口 | 兼容性 |
 |---|---|---|---|---|
-| 手机端 | `OpenLive-mobile-v0.6.0-release.apk` | `io.github.looomix.openlive` | 手机桌面 | Android 5.0+（minSdk 21），arm64-v8a / armeabi-v7a / x86 / x86_64 |
-| TV 端 | `OpenLive-tv-v0.6.0-release.apk` | `io.github.looomix.openlive.tv` | Android TV Leanback 桌面（同时保留普通桌面入口，兼容国产盒子） | Android 5.0+（minSdk 21），含 TV 横幅 |
+| 手机端 | `OpenLive-mobile-v0.6.1-release.apk` | `io.github.looomix.openlive` | 手机桌面 | Android 5.0+（minSdk 21），arm64-v8a / armeabi-v7a / x86 / x86_64 |
+| TV 端 | `OpenLive-tv-v0.6.1-release.apk` | `io.github.looomix.openlive.tv` | Android TV Leanback 桌面（同时保留普通桌面入口，兼容国产盒子） | Android 5.0+（minSdk 21），含 TV 横幅 |
 
 两包名不同，可同机共存；应用无按 ABI 拆分的原生代码（仅 AndroidX 自带 4 种 ABI 的 path 库），因此手机端无需选择架构版本。调试构建仍可在 `app/build/outputs/apk/<flavor>/debug/` 找到 `app-mobile-debug.apk` / `app-tv-debug.apk`。
 

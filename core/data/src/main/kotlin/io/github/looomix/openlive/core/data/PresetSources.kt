@@ -12,8 +12,9 @@ object PresetSources {
     const val CN_PLAYLIST_ID = "preset-cn-playlist"
     const val CN_EPG_ID = "preset-cn-epg"
     const val CN_PLAYLIST_URL =
-        "https://gh-proxy.com/raw.githubusercontent.com/vbskycn/iptv/refs/heads/master/tv/iptv4.m3u"
-    const val CN_EPG_URL = "http://epg.51zmt.top:8000/e.xml.gz"
+        "https://gh-proxy.com/https://raw.githubusercontent.com/looomix/iptv-Config/output/live.m3u"
+    const val CN_EPG_URL =
+        "https://ghproxy.net/https://raw.githubusercontent.com/looomix/iptv-Config/output/epg.xml.gz"
 
     val all: List<SourceSubscription> = listOf(
         SourceSubscription(
@@ -48,7 +49,7 @@ class SharedPrefsPresetFlag(context: Context) : PresetFlag {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun seededIds(): Set<String> {
-        // v2：更换内置源地址后使用新的 key，让已安装旧版内置源的设备也自动导入新地址
+        // v3：内置源切换为 looomix/iptv-Config 后更换 key，已安装旧版的设备升级后也会自动替换并导入新地址
         return prefs.getStringSet(KEY_SEEDED_IDS, null)?.toSet().orEmpty()
     }
 
@@ -59,7 +60,7 @@ class SharedPrefsPresetFlag(context: Context) : PresetFlag {
 
     private companion object {
         const val PREFS_NAME = "openlive_presets"
-        const val KEY_SEEDED_IDS = "seeded_ids_v2"
+        const val KEY_SEEDED_IDS = "seeded_ids_v3"
     }
 }
 
